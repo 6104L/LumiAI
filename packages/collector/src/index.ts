@@ -132,7 +132,9 @@ function scanSingleDb(
           // fallback to mtime
         }
       }
-      const occurredAtMs = tsMs || mtimeMs;
+      const nowMaxMs = Date.now() + 3600_000;
+      const validTsMs = tsMs && tsMs >= 1577836800_000 && tsMs <= nowMaxMs ? tsMs : null;
+      const occurredAtMs = validTsMs || mtimeMs;
       const norm = normalizeModel(parsed.modelId, parsed.modelDisplay);
       const uniqueSeed = parsed.requestId
         ? `${sourceName}:${convHash}:${parsed.requestId}`
@@ -305,7 +307,10 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
   const ccEvents = scanClaudeCodeSessions(cfg.timezoneOffsetMinutes, state);
   if (ccEvents.length > 0) newlyCollected.push(...ccEvents);
 
-  const allPending = [...queued, ...newlyCollected];
+  const dedupMap = new Map<string, IngestUsageEvent>();
+  for (const ev of queued) dedupMap.set(ev.event_key, ev);
+  for (const ev of newlyCollected) dedupMap.set(ev.event_key, ev);
+  const allPending = Array.from(dedupMap.values());
   const { quotas, detectedTier } = await probeCliQuotas();
   const needHeartbeat = Date.now() - lastHeartbeatMs >= 15 * 60_000;
 
