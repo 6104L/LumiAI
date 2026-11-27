@@ -1,0 +1,23 @@
+{
+  "name": "agy-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:server": "npm --workspace=@agy-monitor/server run dev",
+    "dev:web": "npm --workspace=@agy-monitor/web run dev",
+    "build:web": "npm --workspace=@agy-monitor/web run build",
+    "build:server": "npm --workspace=@agy-monitor/server run build",
+    "build": "npm run build:web && npm run build:server",
+    "start": "npm --workspace=@agy-monitor/server run start",
+    "collect": "npm --workspace=@agy-monitor/collector run collect",
+    "collect:daemon": "npm --workspace=@agy-monitor/collector run daemon",
+    "cf:deploy": "npm run build:web && npx wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.168.0"
+  }
+}

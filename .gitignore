@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+packages/*/dist/
+dist-collector/
+
+# Local personal config & secrets (NEVER commit!)
+wrangler.toml
+.env
+.env.*
+.wrangler/
+
+# Local SQLite database & runtime data
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Custom theme background images (kept locally, excluded from public git repo)
+packages/web/public/themes/*.webp
+packages/web/public/themes/*.png
+packages/web/public/themes/*.jpg
+packages/web/public/themes/*.jpeg
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

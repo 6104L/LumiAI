@@ -1,0 +1,23 @@
+name = "lumiai"
+main = "packages/server/src/worker.ts"
+compatibility_date = "2025-11-01"
+
+[assets]
+directory = "./packages/web/dist"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lumiai-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[vars]
+DEFAULT_TIMEZONE_OFFSET_MINUTES = "480"
+# 强烈建议通过 Wrangler Secret 设置生产密钥（切勿明文写入本文件）：
+#   npx wrangler secret put ADMIN_KEY
+#   npx wrangler secret put VIEWER_KEY
+#   npx wrangler secret put DEFAULT_DEVICE_TOKEN
+#   npx wrangler secret put DEEPSEEK_API_KEY
+
+[triggers]
+crons = ["*/30 * * * *"]

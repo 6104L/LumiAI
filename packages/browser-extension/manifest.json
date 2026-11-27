@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "LumiAI · 五合一 AI 用量自动上报",
+  "version": "2.2.0",
+  "description": "自动统计 Gemini、AI Studio、Claude、ChatGPT、DeepSeek 网页端用量并上报至 LumiAI（绝不上传对话正文）",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://*/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://aistudio.google.com/*",
+        "https://gemini.google.com/*",
+        "https://claude.ai/*",
+        "https://chatgpt.com/*",
+        "https://chat.deepseek.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://aistudio.google.com/*"],
+      "js": ["aistudio-hook.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ]
+}

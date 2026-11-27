@@ -1,0 +1,17 @@
+{
+  "name": "@agy-monitor/collector",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "collect": "tsx src/index.ts --once",
+    "daemon": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@agy-monitor/shared": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

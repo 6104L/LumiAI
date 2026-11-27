@@ -1,0 +1,19 @@
+services:
+  lumiai:
+    build: .
+    container_name: lumiai
+    restart: unless-stopped
+    ports:
+      - "3845:3845"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - PORT=3845
+      - AGY_DATA_DIR=/app/data
+      - DEFAULT_TIMEZONE_OFFSET_MINUTES=480
+      # 强烈建议修改为你自己的随机密钥
+      - ADMIN_KEY=change_me_admin_key
+      - VIEWER_KEY=change_me_viewer_key
+      - AGY_DEFAULT_DEVICE_TOKEN=change_me_device_token
+      # 可选：DeepSeek 官方 API Key（也可部署后在网页「API 余额池」里动态添加）
+      # - DEEPSEEK_API_KEY=sk-xxxxxxxx
