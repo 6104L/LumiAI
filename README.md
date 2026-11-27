@@ -26,6 +26,7 @@
 - **严格管理员隔离的家庭 / 团队共享组**：普通成员（`Viewer Key`）仅能看全组汇总；只有管理员（`Admin Key`）可切换独立成员视角、查看多色 AI 占比柱状图与成本分摊，支持一行命令快速接入新设备。
 - **双窗口配额 & 微信 / QQ 阈值预警**：支持 Antigravity **5 小时 + 本周双窗口**官方配额同步与消耗速率预测；内置 **PushPlus（微信）、Server酱（微信）、企业微信、Qmsg 酱（QQ）、飞书、钉钉、Telegram** 预警推送。
 - **可选二次元主题背景**：支持为不同 AI 平台配置专属透明立绘与「全部平台」全员合照背景，右上角 `🎨` 一键开关。
+- **按日回溯 & 每日用量明细**：顶部时间维度支持「按日」自由切换任意日期，右侧热力图卡片可一键切换「每日用量」柱状明细与日均统计，点击单日可下钻模型消耗并一键联动全局看板。
 
 ---
 
@@ -101,6 +102,15 @@ ADMIN_KEY=your_admin_key npm run start:local
 
 - 你可以将自己的透明背景角色立绘（`.webp`）放入 `packages/web/public/themes/`（如 `gemini-girl.webp`、`gpt-dragon.webp`、`claude-girl.webp`、`deepseek-whale.webp`、`all-mascots-group.webp` 等），即可在「模型消耗」卡片自动按平台切换显示。
 - **版权声明**：公开分发或开源二次发布时，请确保 `packages/web/public/themes/` 中仅包含你有权分发的原创图片或开源授权素材；若使用社区画师的二创作品（如 Bilibili 等社区同人立绘），请仅限个人非商业自用或先获得原作者授权。
+
+---
+
+## 📝 更新日志 (Changelog)
+
+- **v1.1.0 (2026-11-28)**：新增顶部「按日」任意日期切换、右侧「热力图 / 每日用量」柱状明细列表与日均统计、单日明细一键跳转当日看板；修复「今日」精确匹配 `local_date = today`。
+- **v1.0.0 (2026-11-27)**：LumiAI 首个开源版本发布（18 大 AI 平台、Liquid Glass PWA、通用 API 余额池、家庭共享组与微信/QQ 预警、Docker 免 VPN 自托管）。
+
+完整变更记录请查看 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
