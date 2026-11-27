@@ -17,8 +17,36 @@ import {
   type UnitMode,
 } from '@agy-monitor/shared';
 
+function getLocalTodayYmd(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function shiftYmd(ymd: string, delta: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1) + delta * 86400_000);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function formatWeekdayShort(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const w = new Date(Date.UTC(y, (m || 1) - 1, d || 1)).getUTCDay();
+  return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][w] || '';
+}
+
+const todayYmd = getLocalTodayYmd();
 const platform = ref<PlatformFilter>((localStorage.getItem('agy_platform') as PlatformFilter) || 'antigravity');
 const range = ref<RangeKey>((localStorage.getItem('agy_range') as RangeKey) || 'today');
+const selectedDate = ref<string>(
+  (() => {
+    const saved = localStorage.getItem('agy_selected_date') || '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(saved) && saved <= todayYmd ? saved : todayYmd;
+  })()
+);
+const heatmapView = ref<'heatmap' | 'daily'>(
+  (localStorage.getItem('agy_heatmap_view') as 'heatmap' | 'daily') === 'daily' ? 'daily' : 'heatmap'
+);
+const dailyShowEmpty = ref(false);
 const unit = ref<UnitMode>((localStorage.getItem('agy_unit') as UnitMode) || 'cn');
 const theme = ref<'light' | 'dark'>((localStorage.getItem('agy_theme') as 'light' | 'dark') || 'light');
 const modelMetric = ref<'tokens' | 'usd'>((localStorage.getItem('agy_metric') as 'tokens' | 'usd') || 'tokens');
@@ -594,6 +622,12 @@ watch(range, (v) => {
   localStorage.setItem('agy_range', v);
   fetchDashboard();
 });
+watch(selectedDate, (v) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+  localStorage.setItem('agy_selected_date', v);
+  if (range.value === 'day') fetchDashboard();
+});
+watch(heatmapView, (v) => localStorage.setItem('agy_heatmap_view', v));
 watch(unit, (v) => localStorage.setItem('agy_unit', v));
 watch(modelMetric, (v) => localStorage.setItem('agy_metric', v));
 watch(showMascotBg, (v) => localStorage.setItem('agy_mascot_bg', v ? '1' : '0'));
@@ -646,6 +680,9 @@ async function fetchDashboard() {
       range: range.value,
       member: selectedMember.value,
     });
+    if (range.value === 'day' && selectedDate.value) {
+      qs.set('date', selectedDate.value);
+    }
     const resp = await fetch(`/api/dashboard?${qs.toString()}`, { headers: authHeaders() });
     if (resp.status === 401) {
       errorMsg.value = '需要访问密钥，请点击右上角钥匙图标输入。';
@@ -1401,6 +1438,38 @@ const heatmapStartShort = computed(() => {
   return s ? s.slice(5) : '--';
 });
 
+const dailyUsageStats = computed(() => {
+  const allDays = (data.value?.heatmap.days || [])
+    .filter((d) => d.date <= todayYmd)
+    .slice()
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const activeDays = allDays.filter((d) => d.total_tokens > 0 || d.cost_usd > 0);
+  const list = dailyShowEmpty.value ? allDays.slice(0, 30) : activeDays;
+  const useUsd = modelMetric.value === 'usd';
+  const maxVal = list.reduce((mx, d) => Math.max(mx, useUsd ? d.cost_usd : d.total_tokens), 0);
+  const sumTokens = activeDays.reduce((s, d) => s + d.total_tokens, 0);
+  const sumUsd = activeDays.reduce((s, d) => s + d.cost_usd, 0);
+  const avgTokens = activeDays.length > 0 ? Math.round(sumTokens / activeDays.length) : 0;
+  const avgUsd = activeDays.length > 0 ? sumUsd / activeDays.length : 0;
+  return { list, activeCount: activeDays.length, maxVal, avgTokens, avgUsd };
+});
+
+function stepSelectedDate(delta: number) {
+  const next = shiftYmd(selectedDate.value || todayYmd, delta);
+  if (next > todayYmd) return;
+  selectedDate.value = next;
+}
+
+function jumpToDayDashboard(ymd: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return;
+  selectedDate.value = ymd;
+  if (range.value !== 'day') {
+    range.value = 'day';
+  } else {
+    fetchDashboard();
+  }
+}
+
 function heatCellClass(level: number): string {
   if (theme.value === 'light') {
     switch (level) {
@@ -1652,10 +1721,11 @@ onMounted(() => {
       </div>
 
       <!-- 时间维度切换条 -->
-      <div class="grid grid-cols-4 gap-1 rounded-2xl agy-seg p-1 mb-3.5">
+      <div class="grid grid-cols-5 gap-1 rounded-2xl agy-seg p-1 mb-2.5">
         <button
           v-for="tab in [
             { key: 'today', label: '今日' },
+            { key: 'day', label: '按日' },
             { key: '7d', label: '近 7 天' },
             { key: '30d', label: '近 30 天' },
             { key: 'all', label: '全部' },
@@ -1671,6 +1741,53 @@ onMounted(() => {
         >
           {{ tab.label }}
         </button>
+      </div>
+
+      <!-- 按日选择器（仅在「按日」模式下展开） -->
+      <div
+        v-if="range === 'day'"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-2xl agy-card px-3 py-2 mb-3.5"
+      >
+        <div class="flex items-center gap-1.5">
+          <button
+            @click="stepSelectedDate(-1)"
+            class="px-2.5 py-1 rounded-xl agy-seg text-xs text-sub hover:text-main transition"
+            title="前一天"
+          >
+            ‹ 前一天
+          </button>
+          <input
+            type="date"
+            v-model="selectedDate"
+            :max="todayYmd"
+            class="agy-seg rounded-xl px-2.5 py-1 text-xs sm:text-sm font-medium text-main tabular-nums border border-white/15 focus:outline-none focus:ring-2 focus:ring-[#689f4e]/50"
+          />
+          <button
+            @click="stepSelectedDate(1)"
+            :disabled="selectedDate >= todayYmd"
+            class="px-2.5 py-1 rounded-xl agy-seg text-xs text-sub hover:text-main disabled:opacity-40 disabled:cursor-not-allowed transition"
+            title="后一天"
+          >
+            后一天 ›
+          </button>
+        </div>
+        <div class="flex items-center gap-1.5 text-[11px] text-sub">
+          <span class="px-2 py-0.5 rounded-full agy-seg text-muted">{{ formatWeekdayShort(selectedDate) }}</span>
+          <button
+            v-if="selectedDate !== shiftYmd(todayYmd, -1)"
+            @click="selectedDate = shiftYmd(todayYmd, -1)"
+            class="px-2 py-0.5 rounded-full agy-seg hover:text-main transition"
+          >
+            昨天
+          </button>
+          <button
+            v-if="selectedDate !== todayYmd"
+            @click="selectedDate = todayYmd"
+            class="px-2 py-0.5 rounded-full bg-[#689f4e]/15 text-[#689f4e] hover:bg-[#689f4e]/25 font-medium transition"
+          >
+            回今天
+          </button>
+        </div>
       </div>
 
       <!-- 管理员专属：家庭组成员独立视角切换条（仅管理员可见，普通成员彻底隐藏） -->
@@ -2133,23 +2250,52 @@ onMounted(() => {
 
         <!-- 右列 -->
         <div class="lg:col-span-5 flex flex-col gap-3.5">
-          <!-- 5. 按周热力图 -->
+          <!-- 5. 按周热力 / 每日用量 -->
           <section class="agy-card p-3.5 sm:p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
-              <div class="flex items-baseline gap-2">
-                <span class="text-sm font-medium text-main">按周热力</span>
-                <span class="text-[11px] text-muted">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div class="flex items-baseline gap-2 min-w-0">
+                <span class="text-sm font-medium text-main">
+                  {{ heatmapView === 'heatmap' ? '按周热力' : '每日用量' }}
+                </span>
+                <span v-if="heatmapView === 'heatmap'" class="text-[11px] text-muted">
                   起自 {{ heatmapStartShort }} · 第 {{ data.heatmap.current_week }} 周
                 </span>
+                <span v-else class="text-[11px] text-muted tabular-nums">
+                  {{ dailyUsageStats.activeCount }} 天有记录 · 日均
+                  {{ modelMetric === 'usd' ? fmtUsd(dailyUsageStats.avgUsd) : formatTokensCompact(dailyUsageStats.avgTokens, unit) }}
+                </span>
               </div>
-              <div class="flex items-center gap-1 text-[10px] text-muted">
-                <span>少</span>
-                <span v-for="lv in [0, 1, 2, 3, 4]" :key="lv" :class="['w-2.5 h-2.5 rounded-[3px] border', heatCellClass(lv)]" />
-                <span>多</span>
+              <div class="flex items-center gap-2">
+                <div v-if="heatmapView === 'heatmap'" class="hidden sm:flex items-center gap-1 text-[10px] text-muted">
+                  <span>少</span>
+                  <span v-for="lv in [0, 1, 2, 3, 4]" :key="lv" :class="['w-2.5 h-2.5 rounded-[3px] border', heatCellClass(lv)]" />
+                  <span>多</span>
+                </div>
+                <div class="inline-flex rounded-xl agy-seg p-0.5 text-[11px]">
+                  <button
+                    @click="heatmapView = 'heatmap'"
+                    :class="[
+                      'px-2 py-0.5 rounded-lg transition',
+                      heatmapView === 'heatmap' ? 'bg-[#689f4e] text-white font-medium shadow-xs' : 'text-sub hover:text-main',
+                    ]"
+                  >
+                    热力图
+                  </button>
+                  <button
+                    @click="heatmapView = 'daily'"
+                    :class="[
+                      'px-2 py-0.5 rounded-lg transition',
+                      heatmapView === 'daily' ? 'bg-[#689f4e] text-white font-medium shadow-xs' : 'text-sub hover:text-main',
+                    ]"
+                  >
+                    每日用量
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div class="overflow-x-auto pb-1">
+            <!-- 视图 A：按周热力图 -->
+            <div v-if="heatmapView === 'heatmap'" class="overflow-x-auto pb-1">
               <div class="inline-flex gap-2">
                 <div class="flex flex-col gap-1.5 pt-5 text-[10px] text-muted tabular-nums">
                   <span v-for="d in 7" :key="d" class="h-6 flex items-center">D{{ d }}</span>
@@ -2172,12 +2318,84 @@ onMounted(() => {
               </div>
             </div>
 
+            <!-- 视图 B：每日用量柱状明细列表 -->
+            <div v-else>
+              <div v-if="dailyUsageStats.list.length === 0" class="agy-subcard p-4 text-center text-xs text-muted">
+                暂无每日用量记录
+              </div>
+              <div v-else class="flex flex-col gap-1.5 max-h-[320px] overflow-y-auto pr-0.5">
+                <button
+                  v-for="day in dailyUsageStats.list"
+                  :key="day.date"
+                  @click="openDayDetail(day)"
+                  :class="[
+                    'w-full text-left agy-subcard px-2.5 py-2 transition',
+                    selectedDay?.date === day.date ? 'ring-2 ring-[#689f4e]/60' : 'hover:border-[#689f4e]/30',
+                  ]"
+                >
+                  <div class="flex items-center justify-between gap-2 text-xs mb-1 tabular-nums">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="font-medium text-main">{{ day.date.slice(5) }}</span>
+                      <span class="text-[10px] text-muted">{{ formatWeekdayShort(day.date) }}</span>
+                      <span
+                        v-if="day.date === todayYmd"
+                        class="px-1.5 py-0.2 rounded-full bg-[#689f4e]/18 text-[#689f4e] text-[9px] font-semibold"
+                      >
+                        今日
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <span class="font-medium text-main">
+                        {{ modelMetric === 'usd' ? fmtUsd(day.cost_usd) : formatTokens(day.total_tokens, unit) }}
+                      </span>
+                      <span class="text-[10px] text-muted">
+                        {{ modelMetric === 'usd' ? formatTokensCompact(day.total_tokens, unit) : fmtUsd(day.cost_usd) }}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                    <div
+                      class="h-full rounded-full transition-all duration-300"
+                      :style="{
+                        width:
+                          dailyUsageStats.maxVal > 0 && (modelMetric === 'usd' ? day.cost_usd : day.total_tokens) > 0
+                            ? `${Math.max(4, Math.round(((modelMetric === 'usd' ? day.cost_usd : day.total_tokens) / dailyUsageStats.maxVal) * 100))}%`
+                            : '0%',
+                        background: 'linear-gradient(90deg, #689f4e, #38b28b)',
+                      }"
+                    />
+                  </div>
+                </button>
+              </div>
+              <div class="mt-2 flex items-center justify-between text-[11px] text-muted">
+                <span>点击任意日期查看模型明细</span>
+                <button
+                  @click="dailyShowEmpty = !dailyShowEmpty"
+                  class="text-[#689f4e] hover:underline"
+                >
+                  {{ dailyShowEmpty ? '仅看有记录日期' : '显示近30天全部日期' }}
+                </button>
+              </div>
+            </div>
+
             <div v-if="selectedDay" class="mt-3 pt-3 border-t border-white/[0.06]">
-              <div class="flex items-center justify-between text-xs mb-1.5">
-                <span class="font-medium text-main tabular-nums">{{ selectedDay.date }}</span>
-                <span class="text-[#2d9d6a] tabular-nums">
-                  {{ formatTokens(selectedDay.total_tokens, unit) }} · {{ fmtUsd(selectedDay.cost_usd) }}
-                </span>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs mb-1.5">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-medium text-main tabular-nums">{{ selectedDay.date }}</span>
+                  <span class="text-[10px] text-muted">{{ formatWeekdayShort(selectedDay.date) }}</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-[#2d9d6a] tabular-nums">
+                    {{ formatTokens(selectedDay.total_tokens, unit) }} · {{ fmtUsd(selectedDay.cost_usd) }}
+                  </span>
+                  <button
+                    @click="jumpToDayDashboard(selectedDay.date)"
+                    class="px-2 py-0.5 rounded-lg bg-[#689f4e]/15 text-[#689f4e] hover:bg-[#689f4e]/25 text-[10px] font-medium transition"
+                    title="把整个看板切换到这一天"
+                  >
+                    看当日看板 →
+                  </button>
+                </div>
               </div>
               <div v-if="selectedDayModels.length" class="flex flex-col gap-1 text-[11px] text-sub">
                 <div v-for="m in selectedDayModels" :key="m.model_id" class="flex justify-between tabular-nums">

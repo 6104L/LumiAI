@@ -34,7 +34,7 @@ export type PlatformKey =
   | 'mistral'
   | 'ernie';
 export type PlatformFilter = PlatformKey | 'all';
-export type RangeKey = 'today' | '7d' | '30d' | 'all';
+export type RangeKey = 'today' | 'day' | '7d' | '30d' | 'all';
 export type UnitMode = 'cn' | 'en'; // 万/亿 vs M/B
 export type PlanTier = 'free' | 'pro' | 'ultra';
 export type PlanTierSetting = 'auto' | PlanTier;
@@ -237,6 +237,7 @@ export interface DashboardResponse {
   updated_at_ms: number;
   platform: PlatformFilter;
   range: RangeKey;
+  date?: string;
   member_id: string | 'all';
   is_admin: boolean;
   member_count: number;

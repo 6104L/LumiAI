@@ -155,13 +155,21 @@ function sanitizePlatformFilter(p?: string | null): PlatformFilter {
   return 'antigravity';
 }
 
-function getDateRangeBounds(range: RangeKey, tzOffsetMin: number): { startDate: string | null; today: string } {
+function getDateRangeBounds(
+  range: RangeKey,
+  tzOffsetMin: number,
+  dateParam?: string | null
+): { startDate: string | null; endDate: string | null; today: string; selectedDate: string } {
   const now = Date.now();
   const today = toLocalDateString(now, tzOffsetMin);
-  if (range === 'today') return { startDate: today, today };
-  if (range === '7d') return { startDate: toLocalDateString(now - 6 * 86400_000, tzOffsetMin), today };
-  if (range === '30d') return { startDate: toLocalDateString(now - 29 * 86400_000, tzOffsetMin), today };
-  return { startDate: null, today };
+  if (range === 'day') {
+    const valid = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : today;
+    return { startDate: valid, endDate: valid, today, selectedDate: valid };
+  }
+  if (range === 'today') return { startDate: today, endDate: today, today, selectedDate: today };
+  if (range === '7d') return { startDate: toLocalDateString(now - 6 * 86400_000, tzOffsetMin), endDate: null, today, selectedDate: today };
+  if (range === '30d') return { startDate: toLocalDateString(now - 29 * 86400_000, tzOffsetMin), endDate: null, today, selectedDate: today };
+  return { startDate: null, endDate: null, today, selectedDate: today };
 }
 
 function parseYmdUtcMs(ymd: string): number {
@@ -521,25 +529,30 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const isAdmin = isAdminRequest(c, cfg);
     const platform = sanitizePlatformFilter(c.req.query('platform') || 'antigravity');
     const rangeParam = (c.req.query('range') || 'today') as RangeKey;
-    const range: RangeKey = ['today', '7d', '30d', 'all'].includes(rangeParam) ? rangeParam : 'today';
+    const range: RangeKey = ['today', 'day', '7d', '30d', 'all'].includes(rangeParam) ? rangeParam : 'today';
+    const dateParam = c.req.query('date') || '';
     // 严格权限隔离：只有管理员可筛选查看单个成员的独立数据，普通成员强制仅看全组汇总
     const rawMemberParam = c.req.query('member') || 'all';
     const memberParam = isAdmin ? rawMemberParam : 'all';
     const now = Date.now();
-    const cacheKey = `${isAdmin ? 'A' : 'V'}:${platform}:${range}:${memberParam}`;
+    const { startDate, endDate, today, selectedDate } = getDateRangeBounds(range, cfg.timezoneOffsetMinutes, dateParam);
+    const cacheKey = `${isAdmin ? 'A' : 'V'}:${platform}:${range}:${range === 'day' ? selectedDate : ''}:${memberParam}`;
     const cached = dashboardCache.get(cacheKey);
     if (cached && now - cached.ts < CACHE_TTL_MS) {
       return c.json(cached.data);
     }
-    const { startDate, today } = getDateRangeBounds(range, cfg.timezoneOffsetMinutes);
 
+    const isExactDay = Boolean(startDate && endDate && startDate === endDate);
     const whereParts: string[] = [];
     const whereArgs: unknown[] = [];
     if (platform !== 'all') {
       whereParts.push('platform = ?');
       whereArgs.push(platform);
     }
-    if (startDate) {
+    if (isExactDay) {
+      whereParts.push('local_date = ?');
+      whereArgs.push(startDate);
+    } else if (startDate) {
       whereParts.push('local_date >= ?');
       whereArgs.push(startDate);
     }
@@ -552,7 +565,10 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     // 跨平台总览汇总（不受当前 platform tab 限制，便于顶部/全部页展示三平台对比）
     const pWhereParts: string[] = [];
     const pWhereArgs: unknown[] = [];
-    if (startDate) {
+    if (isExactDay) {
+      pWhereParts.push('local_date = ?');
+      pWhereArgs.push(startDate);
+    } else if (startDate) {
       pWhereParts.push('local_date >= ?');
       pWhereArgs.push(startDate);
     }
@@ -837,7 +853,10 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       mJoinConds.push('u.platform = ?');
       mJoinArgs.push(platform);
     }
-    if (startDate) {
+    if (isExactDay) {
+      mJoinConds.push('u.local_date = ?');
+      mJoinArgs.push(startDate);
+    } else if (startDate) {
       mJoinConds.push('u.local_date >= ?');
       mJoinArgs.push(startDate);
     }
@@ -850,7 +869,10 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       topConds.push('u2.platform = ?');
       topArgs.push(platform);
     }
-    if (startDate) {
+    if (isExactDay) {
+      topConds.push('u2.local_date = ?');
+      topArgs.push(startDate);
+    } else if (startDate) {
       topConds.push('u2.local_date >= ?');
       topArgs.push(startDate);
     }
@@ -880,7 +902,10 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       segConds.push('platform = ?');
       segArgs.push(platform);
     }
-    if (startDate) {
+    if (isExactDay) {
+      segConds.push('local_date = ?');
+      segArgs.push(startDate);
+    } else if (startDate) {
       segConds.push('local_date >= ?');
       segArgs.push(startDate);
     }
@@ -1005,6 +1030,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       updated_at_ms: now,
       platform,
       range,
+      date: selectedDate,
       member_id: memberParam,
       is_admin: isAdmin,
       member_count: allMembers.length,
