@@ -118,45 +118,47 @@ onBeforeUnmount(() => {
   </button>
 
   <Teleport to="body">
-    <div
-      v-if="open"
-      ref="menuRef"
-      :style="menuStyle"
-      class="agy-dropdown rounded-2xl p-1.5 overflow-y-auto shadow-2xl"
-    >
-      <button
-        v-for="opt in options"
-        :key="opt.value"
-        type="button"
-        @click="select(opt.value)"
-        :class="[
-          'w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition text-left',
-          opt.value === modelValue
-            ? 'bg-[#689f4e]/18 text-[#2d9d6a] font-semibold'
-            : 'text-main hover:bg-white/25 dark:hover:bg-white/10',
-        ]"
+    <Transition name="lg-pop">
+      <div
+        v-if="open"
+        ref="menuRef"
+        :style="menuStyle"
+        class="agy-dropdown rounded-[20px] p-1.5 overflow-y-auto shadow-2xl"
       >
-        <span class="flex items-center gap-2 min-w-0 truncate">
-          <span
-            v-if="opt.dot"
-            class="w-2 h-2 rounded-full shrink-0"
-            :style="{ backgroundColor: opt.dot }"
-          />
-          <span class="truncate">{{ opt.label }}</span>
-        </span>
-        <svg
-          v-if="opt.value === modelValue"
-          class="w-3.5 h-3.5 shrink-0 text-[#689f4e]"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+        <button
+          v-for="opt in options"
+          :key="opt.value"
+          type="button"
+          @click="select(opt.value)"
+          :class="[
+            'w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition text-left',
+            opt.value === modelValue
+              ? 'bg-[#689f4e]/18 text-[#2d9d6a] font-semibold'
+              : 'text-main hover:bg-black/[0.045] dark:hover:bg-white/[0.09]',
+          ]"
         >
-          <polyline points="20 6 9 17 4 12" />
-        </svg>
-      </button>
-    </div>
+          <span class="flex items-center gap-2 min-w-0 truncate">
+            <span
+              v-if="opt.dot"
+              class="w-2 h-2 rounded-full shrink-0"
+              :style="{ backgroundColor: opt.dot }"
+            />
+            <span class="truncate">{{ opt.label }}</span>
+          </span>
+          <svg
+            v-if="opt.value === modelValue"
+            class="w-3.5 h-3.5 shrink-0 text-[#689f4e]"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        </button>
+      </div>
+    </Transition>
   </Teleport>
 </template>
