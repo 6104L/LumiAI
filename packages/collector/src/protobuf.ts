@@ -141,24 +141,95 @@ export function parseGenMetadata(blob: Uint8Array): ParsedGenMeta | null {
   };
 }
 
-/** 从 steps.metadata 二进制中提取合理的 Unix 秒级时间戳（2023~2035 区间） */
-export function extractTimestampMsFromBlob(blob: Uint8Array | null | undefined): number | null {
-  if (!blob || blob.length === 0) return null;
-  let bestSec = 0;
-  for (let i = 0; i < blob.length; i++) {
-    let val = 0n;
+function decodeWireStrict(buf: Uint8Array): PbField[] | null {
+  const fields: PbField[] = [];
+  let i = 0;
+  const len = buf.length;
+
+  const readVarint = (): bigint | null => {
+    let result = 0n;
     let shift = 0n;
-    let j = i;
-    while (j < blob.length && shift < 64n) {
-      const b = blob[j++];
-      val |= BigInt(b & 0x7f) << shift;
-      if ((b & 0x80) === 0) break;
+    while (i < len) {
+      const b = buf[i++];
+      result |= BigInt(b & 0x7f) << shift;
+      if ((b & 0x80) === 0) return result;
       shift += 7n;
+      if (shift > 70n) return null;
     }
-    if (val >= 1700000000n && val <= 2050000000n) {
-      const sec = Number(val);
-      if (sec > bestSec) bestSec = sec;
+    return null;
+  };
+
+  while (i < len) {
+    const tag = readVarint();
+    if (tag === null) return null;
+    const field = Number(tag >> 3n);
+    const wireType = Number(tag & 7n);
+    if (field <= 0 || field > 536870911) return null;
+
+    if (wireType === 0) {
+      const v = readVarint();
+      if (v === null) return null;
+      fields.push({ field, wireType, varint: v });
+    } else if (wireType === 1) {
+      if (i + 8 > len) return null;
+      i += 8;
+      fields.push({ field, wireType });
+    } else if (wireType === 2) {
+      const subLen = readVarint();
+      if (subLen === null) return null;
+      const n = Number(subLen);
+      if (n < 0 || i + n > len) return null;
+      fields.push({ field, wireType, bytes: buf.subarray(i, i + n) });
+      i += n;
+    } else if (wireType === 5) {
+      if (i + 4 > len) return null;
+      i += 4;
+      fields.push({ field, wireType });
+    } else {
+      return null;
     }
   }
+  return i === len ? fields : null;
+}
+
+/** 从 steps.metadata 的 Protobuf 结构中递归提取合法的 google.protobuf.Timestamp（秒级） */
+export function extractTimestampMsFromBlob(blob: Uint8Array | null | undefined): number | null {
+  if (!blob || blob.length === 0) return null;
+  const minSec = 1577836800n; // 2020-01-01T00:00:00Z
+  const maxSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
+  let bestSec = 0;
+
+  const visit = (bytes: Uint8Array, depth: number): void => {
+    if (depth > 5 || bytes.length < 2) return;
+    const fields = decodeWireStrict(bytes);
+    if (!fields || fields.length === 0) return;
+
+    if (fields.length <= 2) {
+      let sec: bigint | null = null;
+      let validTs = true;
+      for (const f of fields) {
+        if (f.field === 1 && f.wireType === 0 && f.varint !== undefined) {
+          sec = f.varint;
+        } else if (f.field === 2 && f.wireType === 0 && f.varint !== undefined) {
+          if (f.varint < 0n || f.varint >= 1_000_000_000n) validTs = false;
+        } else {
+          validTs = false;
+        }
+      }
+      if (validTs && sec !== null && sec >= minSec && sec <= maxSec) {
+        const s = Number(sec);
+        if (s > bestSec) bestSec = s;
+        return;
+      }
+    }
+
+    for (const f of fields) {
+      if (f.wireType === 2 && f.bytes && f.bytes.length >= 2) {
+        visit(f.bytes, depth + 1);
+      }
+    }
+  };
+
+  visit(blob, 0);
   return bestSec > 0 ? bestSec * 1000 : null;
 }

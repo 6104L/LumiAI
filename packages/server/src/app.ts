@@ -210,7 +210,14 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
 
   function hasReadAccess(c: any, cfg: AppConfig): boolean {
     if (!cfg.viewerKey) return true;
-    const key = c.req.header('x-viewer-key') || c.req.header('x-admin-key') || '';
+    const authHeader = String(c.req.header('authorization') || '');
+    const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const key =
+      c.req.header('x-viewer-key') ||
+      c.req.header('x-admin-key') ||
+      bearer ||
+      c.req.query('viewer_key') ||
+      '';
     return key === cfg.viewerKey || key === cfg.adminKey;
   }
 
@@ -261,7 +268,10 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const db = getDb(c);
     const cfg = getConfig(c);
     const auth = c.req.header('authorization') || '';
-    const rawToken = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const rawToken =
+      (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '') ||
+      String(c.req.header('x-device-token') || '').trim() ||
+      String(c.req.query('device_token') || '').trim();
     if (!rawToken) return c.json({ error: 'Missing Bearer device token' }, 401);
 
     const tokenHash = await sha256Hex(rawToken);
@@ -307,8 +317,18 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       const thinkingTokens = Math.max(0, Math.floor(Number(ev.thinking_tokens || 0)));
       if (inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens <= 0) continue;
 
-      const occurredAtMs = Number(ev.occurred_at_ms || now);
-      const localDate = ev.local_date || toLocalDateString(occurredAtMs, cfg.timezoneOffsetMinutes);
+      const rawOccurredAtMs = Number(ev.occurred_at_ms || now);
+      const maxAllowedMs = now + 3600_000;
+      const occurredAtMs =
+        Number.isFinite(rawOccurredAtMs) && rawOccurredAtMs >= 1577836800_000 && rawOccurredAtMs <= maxAllowedMs
+          ? rawOccurredAtMs
+          : now;
+      const ingestToday = toLocalDateString(now, cfg.timezoneOffsetMinutes);
+      const rawLocalDate =
+        typeof ev.local_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.local_date)
+          ? ev.local_date
+          : toLocalDateString(occurredAtMs, cfg.timezoneOffsetMinutes);
+      const localDate = rawLocalDate > ingestToday ? ingestToday : rawLocalDate;
       const platform = sanitizePlatform(ev.platform);
       const costUsd = calculateCostUsd(
         { input: inputTokens, cacheRead: cacheReadTokens, cacheWrite: cacheWriteTokens, output: outputTokens },
@@ -489,8 +509,18 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       const outputTokens = Math.max(0, Math.floor(Number(ev.output_tokens || 0)));
       if (inputTokens + cacheReadTokens + outputTokens <= 0) continue;
 
-      const occurredAtMs = Number(ev.occurred_at_ms || now);
-      const localDate = String(ev.local_date || toLocalDateString(occurredAtMs, cfg.timezoneOffsetMinutes));
+      const rawOccurredAtMs = Number(ev.occurred_at_ms || now);
+      const maxAllowedMs = now + 3600_000;
+      const occurredAtMs =
+        Number.isFinite(rawOccurredAtMs) && rawOccurredAtMs >= 1577836800_000 && rawOccurredAtMs <= maxAllowedMs
+          ? rawOccurredAtMs
+          : now;
+      const importToday = toLocalDateString(now, cfg.timezoneOffsetMinutes);
+      const rawLocalDate =
+        typeof ev.local_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.local_date)
+          ? ev.local_date
+          : toLocalDateString(occurredAtMs, cfg.timezoneOffsetMinutes);
+      const localDate = rawLocalDate > importToday ? importToday : rawLocalDate;
       const costUsd = calculateCostUsd({ input: inputTokens, cacheRead: cacheReadTokens, output: outputTokens }, pricing);
 
       const res = await db.run(
@@ -552,9 +582,13 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     if (isExactDay) {
       whereParts.push('local_date = ?');
       whereArgs.push(startDate);
-    } else if (startDate) {
-      whereParts.push('local_date >= ?');
-      whereArgs.push(startDate);
+    } else {
+      if (startDate) {
+        whereParts.push('local_date >= ?');
+        whereArgs.push(startDate);
+      }
+      whereParts.push('local_date <= ?');
+      whereArgs.push(today);
     }
     if (memberParam !== 'all') {
       whereParts.push('member_id = ?');
@@ -568,9 +602,13 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     if (isExactDay) {
       pWhereParts.push('local_date = ?');
       pWhereArgs.push(startDate);
-    } else if (startDate) {
-      pWhereParts.push('local_date >= ?');
-      pWhereArgs.push(startDate);
+    } else {
+      if (startDate) {
+        pWhereParts.push('local_date >= ?');
+        pWhereArgs.push(startDate);
+      }
+      pWhereParts.push('local_date <= ?');
+      pWhereArgs.push(today);
     }
     if (memberParam !== 'all') {
       pWhereParts.push('member_id = ?');
@@ -691,9 +729,9 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const burnRows = await db.all<{ provider: string; cost: number }>(
       `SELECT provider, COALESCE(SUM(cost_usd), 0) AS cost
        FROM usage_events
-       WHERE platform = 'antigravity' AND local_date >= ?
+       WHERE platform = 'antigravity' AND local_date >= ? AND local_date <= ?
        GROUP BY provider`,
-      [burnStartDate]
+      [burnStartDate, today]
     );
     const burnPerDayMap = new Map<string, number>();
     for (const br of burnRows) {
@@ -772,9 +810,9 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       computePoolQuota('claude_5h'),
     ]);
 
-    // 按周热力图（按当前选中平台和成员过滤）
-    const hmParts: string[] = [];
-    const hmArgs: unknown[] = [];
+    // 按周热力图（按当前选中平台和成员过滤，屏蔽大于今天的异常未来日期）
+    const hmParts: string[] = ['local_date <= ?'];
+    const hmArgs: unknown[] = [today];
     if (platform !== 'all') {
       hmParts.push('platform = ?');
       hmArgs.push(platform);
@@ -820,7 +858,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const heatmapDays: HeatmapDay[] = [];
     for (let i = 0; i < totalWeeks * 7; i++) {
       const dStr = addDaysYmd(startMonday, i);
-      const rec = dailyMap.get(dStr);
+      const rec = dStr <= today ? dailyMap.get(dStr) : undefined;
       const t = rec ? rec.total_tokens : 0;
       let level: 0 | 1 | 2 | 3 | 4 = 0;
       if (t > 0 && maxDayTokens > 0) {
@@ -856,9 +894,13 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     if (isExactDay) {
       mJoinConds.push('u.local_date = ?');
       mJoinArgs.push(startDate);
-    } else if (startDate) {
-      mJoinConds.push('u.local_date >= ?');
-      mJoinArgs.push(startDate);
+    } else {
+      if (startDate) {
+        mJoinConds.push('u.local_date >= ?');
+        mJoinArgs.push(startDate);
+      }
+      mJoinConds.push('u.local_date <= ?');
+      mJoinArgs.push(today);
     }
     const mJoinExtra = mJoinConds.length ? `AND ${mJoinConds.join(' AND ')}` : '';
     const todayPlatCond = platform !== 'all' ? 'AND ut.platform = ?' : '';
@@ -872,9 +914,13 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     if (isExactDay) {
       topConds.push('u2.local_date = ?');
       topArgs.push(startDate);
-    } else if (startDate) {
-      topConds.push('u2.local_date >= ?');
-      topArgs.push(startDate);
+    } else {
+      if (startDate) {
+        topConds.push('u2.local_date >= ?');
+        topArgs.push(startDate);
+      }
+      topConds.push('u2.local_date <= ?');
+      topArgs.push(today);
     }
     const memberRows = await db.all<any>(
       `SELECT
@@ -905,9 +951,13 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     if (isExactDay) {
       segConds.push('local_date = ?');
       segArgs.push(startDate);
-    } else if (startDate) {
-      segConds.push('local_date >= ?');
-      segArgs.push(startDate);
+    } else {
+      if (startDate) {
+        segConds.push('local_date >= ?');
+        segArgs.push(startDate);
+      }
+      segConds.push('local_date <= ?');
+      segArgs.push(today);
     }
     const segWhere = segConds.length ? `WHERE ${segConds.join(' AND ')}` : '';
     const segGroupCol = platform === 'all' ? 'platform' : 'model_id';
@@ -1088,6 +1138,10 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     if (!hasReadAccess(c, cfg)) return c.json({ error: 'Unauthorized' }, 401);
     const isAdmin = isAdminRequest(c, cfg);
     const date = c.req.param('date');
+    const today = toLocalDateString(Date.now(), cfg.timezoneOffsetMinutes);
+    if (date > today) {
+      return c.json({ date, models: [] });
+    }
     const platform = sanitizePlatformFilter(c.req.query('platform') || 'antigravity');
     const memberParam = isAdmin ? c.req.query('member') || 'all' : 'all';
     const conds = ['local_date = ?'];
@@ -1114,6 +1168,16 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       args
     );
     return c.json({ date, models: rows });
+  });
+
+  app.post('/api/admin/cleanup-future', async (c) => {
+    const db = getDb(c);
+    const cfg = getConfig(c);
+    if (!isAdminRequest(c, cfg)) return c.json({ error: 'Admin key required' }, 403);
+    const today = toLocalDateString(Date.now(), cfg.timezoneOffsetMinutes);
+    const res = await db.run('DELETE FROM usage_events WHERE local_date > ?', [today]);
+    if (res.changes > 0) invalidateCaches();
+    return c.json({ ok: true, deleted: res.changes, today });
   });
 
   // 4. 手动/自动校准配额
@@ -1396,6 +1460,107 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     if (!body?.webhook_url) return c.json({ ok: false, error: '请先填写 Webhook URL' }, 400);
     const res = await dispatchWebhookMessage(body, '测试推送成功', '来自 LumiAI 流光 AI 看板的低余额/配额预警通道测试消息。');
     return c.json(res, res.ok ? 200 : 502);
+  });
+
+  // Wind 原生 HTTP 配额数据源适配接口（严格符合 Wind HttpQuotaResponse v1 协议）
+  app.get('/api/wind-quota', async (c) => {
+    const db = getDb(c);
+    const cfg = getConfig(c);
+    if (!hasReadAccess(c, cfg)) {
+      return c.json({ error: 'Viewer key required' }, 401);
+    }
+    const now = Date.now();
+    const readPoolWindow = async (
+      pool: QuotaPoolKey,
+      id: string,
+      kind: 'session' | 'weekly',
+      label: string
+    ) => {
+      const snap = await db
+        .first<any>('SELECT remaining_pct, reset_at_ms FROM quota_snapshots WHERE pool = ? ORDER BY observed_at_ms DESC LIMIT 1', [pool])
+        .catch(() => null);
+      if (!snap) return null;
+      const resetAt = snap.reset_at_ms ? Number(snap.reset_at_ms) : null;
+      const expired = Boolean(resetAt && now > resetAt);
+      const remainingPct = expired ? 100 : Math.max(0, Math.min(100, Number(snap.remaining_pct ?? 100)));
+      const usedPercent = Math.max(0, Math.min(100, Math.round((100 - remainingPct) * 10) / 10));
+      return {
+        id,
+        kind,
+        label,
+        usedPercent,
+        ...(resetAt && !expired ? { resetsAt: new Date(resetAt).toISOString() } : {}),
+      };
+    };
+
+    const [gemini5h, geminiWeekly, claude5h, claudeWeekly, dsBalRow] = await Promise.all([
+      readPoolWindow('gemini_5h', 'lumi-gemini-5h', 'session', '5 小时窗口'),
+      readPoolWindow('gemini', 'lumi-gemini-weekly', 'weekly', '本周配额'),
+      readPoolWindow('claude_5h', 'lumi-claude-5h', 'session', '5 小时窗口'),
+      readPoolWindow('claude', 'lumi-claude-weekly', 'weekly', '本周配额'),
+      db
+        .first<any>(
+          `SELECT currency, total_balance, granted_balance, topped_up_balance, observed_at_ms
+           FROM api_balances WHERE provider = 'deepseek' ORDER BY observed_at_ms DESC LIMIT 1`
+        )
+        .catch(() => null),
+    ]);
+
+    const accounts: Array<{
+      id: string;
+      label: string;
+      windows: Array<{
+        id: string;
+        kind: 'session' | 'weekly' | 'monthly' | 'other';
+        label: string;
+        usedPercent: number;
+        resetsAt?: string;
+      }>;
+    }> = [];
+
+    const geminiWindows = [gemini5h, geminiWeekly].filter((w): w is NonNullable<typeof w> => w !== null);
+    if (geminiWindows.length > 0) {
+      accounts.push({
+        id: 'lumi-antigravity-gemini',
+        label: 'Lumi · Antigravity Gemini',
+        windows: geminiWindows,
+      });
+    }
+
+    const claudeWindows = [claude5h, claudeWeekly].filter((w): w is NonNullable<typeof w> => w !== null);
+    if (claudeWindows.length > 0) {
+      accounts.push({
+        id: 'lumi-antigravity-claude',
+        label: 'Lumi · Antigravity Claude',
+        windows: claudeWindows,
+      });
+    }
+
+    if (dsBalRow && Number.isFinite(Number(dsBalRow.total_balance))) {
+      const currency = String(dsBalRow.currency || 'CNY');
+      const totalBal = Number(dsBalRow.total_balance || 0);
+      const symbol = currency === 'CNY' ? '¥' : '$';
+      // 以 100 基准展示参考水位条，标签精确显示当前真实余额
+      const refCap = Math.max(100, totalBal);
+      const usedPercent = Math.max(0, Math.min(100, Math.round(((refCap - totalBal) / refCap) * 100)));
+      accounts.push({
+        id: 'lumi-deepseek-balance',
+        label: `Lumi · DeepSeek 余额 ${symbol}${totalBal.toFixed(2)}`,
+        windows: [
+          {
+            id: 'lumi-deepseek-balance-bar',
+            kind: 'other',
+            label: `可用余额 ${symbol}${totalBal.toFixed(2)} ${currency}`,
+            usedPercent,
+          },
+        ],
+      });
+    }
+
+    return c.json({
+      version: 1,
+      accounts,
+    });
   });
 
   return app;

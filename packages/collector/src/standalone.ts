@@ -16,6 +16,7 @@ import { extractTimestampMsFromBlob, parseGenMetadata } from './protobuf.js';
 import { scanCodexSessions } from './codex.js';
 import { scanDeepSeekHarnessSessions } from './dsh.js';
 import { scanClaudeCodeSessions } from './claude-code.js';
+import { scanWindApiTurns } from './wind-api.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -69,11 +70,38 @@ function sha256(s: string): string {
 
 function getDataSources(): Array<{ name: string; dir: string }> {
   const home = os.homedir();
-  return [
+  const candidates: Array<{ name: string; dir: string }> = [
     { name: 'core', dir: path.join(home, '.gemini', 'antigravity', 'conversations') },
     { name: 'ide', dir: path.join(home, '.gemini', 'antigravity-ide', 'conversations') },
     { name: 'cli', dir: path.join(home, '.gemini', 'antigravity-cli', 'conversations') },
-  ].filter((c) => fs.existsSync(c.dir));
+  ];
+  const windStateDirs = Array.from(
+    new Set(
+      [
+        process.env.AGY_WIND_STATE_DIR,
+        'D:\\WindData\\userdata',
+        path.join(home, '.t3', 'userdata'),
+      ].filter((v): v is string => Boolean(v && v.trim())),
+    ),
+  );
+  const seenDirs = new Set(candidates.map((c) => path.resolve(c.dir).toLowerCase()));
+  for (const windStateDir of windStateDirs) {
+    const profilesDir = path.join(windStateDir, 'providers', 'antigravity');
+    if (!fs.existsSync(profilesDir)) continue;
+    const profiles = fs.readdirSync(profilesDir, { withFileTypes: true });
+    for (const profile of profiles) {
+      if (!profile.isDirectory()) continue;
+      const convDir = path.join(profilesDir, profile.name, 'antigravity-acp', 'conversations');
+      const key = path.resolve(convDir).toLowerCase();
+      if (seenDirs.has(key)) continue;
+      seenDirs.add(key);
+      candidates.push({
+        name: `wind:${profile.name.slice(0, 12)}`,
+        dir: convDir,
+      });
+    }
+  }
+  return candidates.filter((c) => fs.existsSync(c.dir));
 }
 
 function loadJson<T>(file: string, fallback: T): T {
@@ -141,7 +169,9 @@ function scanSingleDb(
           tsMs = extractTimestampMsFromBlob(stepRow?.metadata);
         } catch {}
       }
-      const occurredAtMs = tsMs || mtimeMs;
+      const nowMaxMs = Date.now() + 3600_000;
+      const validTsMs = tsMs && tsMs >= 1577836800_000 && tsMs <= nowMaxMs ? tsMs : null;
+      const occurredAtMs = validTsMs || mtimeMs;
       const norm = normalizeModel(parsed.modelId, parsed.modelDisplay);
       const uniqueSeed = parsed.requestId
         ? `${sourceName}:${convHash}:${parsed.requestId}`
@@ -260,6 +290,8 @@ async function runCycle(cfg: CollectorConfig): Promise<void> {
   if (dshEvents.length > 0) newlyCollected.push(...dshEvents);
   const ccEvents = scanClaudeCodeSessions(cfg.timezoneOffsetMinutes, state);
   if (ccEvents.length > 0) newlyCollected.push(...ccEvents);
+  const windApiEvents = scanWindApiTurns(cfg.timezoneOffsetMinutes, state);
+  if (windApiEvents.length > 0) newlyCollected.push(...windApiEvents);
 
   const allPending = [...queued, ...newlyCollected];
   const { quotas, detectedTier } = await probeCliQuotas();

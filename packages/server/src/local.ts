@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -53,6 +54,71 @@ const app = createApp(
   })
 );
 
+const port = Number(process.env.PORT || 3845);
+const collectorEntry = path.join(rootDir, 'packages', 'collector', 'src', 'index.ts');
+const tsxBin = path.join(rootDir, 'node_modules', '.bin', process.platform === 'win32' ? 'tsx.cmd' : 'tsx');
+let collectInFlight: Promise<boolean> | undefined;
+let lastCollectAt = 0;
+let collectedAtMs = 0;
+
+function runLocalIncrementalCollect(force = false): Promise<boolean> {
+  if (collectInFlight) return collectInFlight;
+
+  const now = Date.now();
+  const cooldownMs = force ? 3_000 : 8_000;
+  if (now - lastCollectAt < cooldownMs || !fs.existsSync(collectorEntry)) {
+    return Promise.resolve(false);
+  }
+
+  lastCollectAt = now;
+  const env = {
+    ...process.env,
+    AGY_SERVER_URL: `http://127.0.0.1:${port}`,
+    AGY_DEVICE_TOKEN: process.env.AGY_DEFAULT_DEVICE_TOKEN || 'agy_local_default_dev_token',
+    AGY_CONFIG_DIR: path.join(dataDir, 'local-collector-state'),
+  };
+  collectInFlight = new Promise<boolean>((resolve) => {
+    execFile(
+      process.platform === 'win32' ? 'cmd.exe' : tsxBin,
+      process.platform === 'win32'
+        ? ['/c', tsxBin, collectorEntry, '--once']
+        : [collectorEntry, '--once'],
+      { cwd: rootDir, env, timeout: 60_000, windowsHide: true },
+      (error) => {
+        if (!error) collectedAtMs = Date.now();
+        resolve(!error);
+      },
+    );
+  }).catch(() => false).finally(() => {
+    collectInFlight = undefined;
+  });
+  return collectInFlight;
+}
+
+app.post('/api/refresh', async (c) => {
+  const viewerKey = process.env.VIEWER_KEY;
+  if (viewerKey) {
+    const key = c.req.header('x-viewer-key');
+    if (!key || (key !== viewerKey && key !== process.env.ADMIN_KEY)) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+  }
+
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<boolean>((resolve) => {
+    timeout = setTimeout(resolve, 8_000, false);
+  });
+  try {
+    const triggered = await Promise.race([
+      runLocalIncrementalCollect(c.req.query('force') === '1'),
+      deadline,
+    ]);
+    return c.json({ ok: true, triggered, collectedAtMs });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
 // 托管构建好的双端 PWA 静态前端
 const webDistDir = path.join(rootDir, 'packages', 'web', 'dist');
 if (fs.existsSync(webDistDir)) {
@@ -67,7 +133,6 @@ if (fs.existsSync(webDistDir)) {
   );
 }
 
-const port = Number(process.env.PORT || 3845);
 serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => {
   const ips = Object.values(os.networkInterfaces())
     .flat()
@@ -83,4 +148,8 @@ serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => {
   if (seed.createdToken) {
     console.log(`  默认设备 Token: ${seed.createdToken}`);
   }
+
+  // 内置定时增量采集：每 90 秒自动扫描本机 Antigravity (含 WindData) / Codex / 电脑端 DeepSeek (Wind API) / Claude Code / DSH
+  setTimeout(runLocalIncrementalCollect, 4_000);
+  setInterval(runLocalIncrementalCollect, 90_000);
 });

@@ -15,6 +15,7 @@ import { extractTimestampMsFromBlob, parseGenMetadata } from './protobuf.js';
 import { scanCodexSessions } from './codex.js';
 import { scanDeepSeekHarnessSessions } from './dsh.js';
 import { scanClaudeCodeSessions } from './claude-code.js';
+import { scanWindApiTurns } from './wind-api.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -25,7 +26,7 @@ interface CollectorConfig {
   timezoneOffsetMinutes: number;
 }
 
-const CONFIG_DIR = path.join(os.homedir(), '.agy-monitor');
+const CONFIG_DIR = process.env.AGY_CONFIG_DIR || path.join(os.homedir(), '.agy-monitor');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const QUEUE_FILE = path.join(CONFIG_DIR, 'queue.json');
 const STATE_FILE = path.join(CONFIG_DIR, 'state.json');
@@ -54,11 +55,37 @@ function sha256(s: string): string {
 
 function getDataSources(): Array<{ name: string; dir: string }> {
   const home = os.homedir();
-  const candidates = [
+  const candidates: Array<{ name: string; dir: string }> = [
     { name: 'core', dir: path.join(home, '.gemini', 'antigravity', 'conversations') },
     { name: 'ide', dir: path.join(home, '.gemini', 'antigravity-ide', 'conversations') },
     { name: 'cli', dir: path.join(home, '.gemini', 'antigravity-cli', 'conversations') },
   ];
+  const windStateDirs = Array.from(
+    new Set(
+      [
+        process.env.AGY_WIND_STATE_DIR,
+        'D:\\WindData\\userdata',
+        path.join(home, '.t3', 'userdata'),
+      ].filter((v): v is string => Boolean(v && v.trim())),
+    ),
+  );
+  const seenDirs = new Set(candidates.map((c) => path.resolve(c.dir).toLowerCase()));
+  for (const windStateDir of windStateDirs) {
+    const profilesDir = path.join(windStateDir, 'providers', 'antigravity');
+    if (!fs.existsSync(profilesDir)) continue;
+    const profiles = fs.readdirSync(profilesDir, { withFileTypes: true });
+    for (const profile of profiles) {
+      if (!profile.isDirectory()) continue;
+      const convDir = path.join(profilesDir, profile.name, 'antigravity-acp', 'conversations');
+      const key = path.resolve(convDir).toLowerCase();
+      if (seenDirs.has(key)) continue;
+      seenDirs.add(key);
+      candidates.push({
+        name: `wind:${profile.name.slice(0, 12)}`,
+        dir: convDir,
+      });
+    }
+  }
   return candidates.filter((c) => fs.existsSync(c.dir));
 }
 
@@ -306,12 +333,47 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
   if (dshEvents.length > 0) newlyCollected.push(...dshEvents);
   const ccEvents = scanClaudeCodeSessions(cfg.timezoneOffsetMinutes, state);
   if (ccEvents.length > 0) newlyCollected.push(...ccEvents);
+  const windApiEvents = scanWindApiTurns(cfg.timezoneOffsetMinutes, state);
+  if (windApiEvents.length > 0) newlyCollected.push(...windApiEvents);
 
   const dedupMap = new Map<string, IngestUsageEvent>();
   for (const ev of queued) dedupMap.set(ev.event_key, ev);
   for (const ev of newlyCollected) dedupMap.set(ev.event_key, ev);
   const allPending = Array.from(dedupMap.values());
-  const { quotas, detectedTier } = await probeCliQuotas();
+  let { quotas, detectedTier } = await probeCliQuotas();
+  const localMirrorUrl = 'http://127.0.0.1:3845';
+  if (cfg.serverUrl !== localMirrorUrl && quotas.length === 0) {
+    try {
+      const localResp = await fetch(`${localMirrorUrl}/api/dashboard?platform=all&range=today`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (localResp.ok) {
+        const localData = (await localResp.json()) as any;
+        if (!detectedTier && localData?.plan?.tier) {
+          detectedTier = String(localData.plan.tier).toLowerCase();
+        }
+        for (const q of [
+          localData?.quotas?.gemini,
+          localData?.quotas?.claude,
+          localData?.quotas_5h?.gemini,
+          localData?.quotas_5h?.claude,
+        ]) {
+          if (q && typeof q.remaining_pct === 'number' && q.pool) {
+            quotas.push({
+              pool: q.pool,
+              source: q.source || 'auto',
+              remaining_pct: q.remaining_pct,
+              reset_at_ms: q.reset_at_ms ?? null,
+              observed_at_ms: q.observed_at_ms || Date.now(),
+              note: 'synced from local LumiAI',
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore if local LumiAI is not running
+    }
+  }
   const needHeartbeat = Date.now() - lastHeartbeatMs >= 15 * 60_000;
 
   if (allPending.length === 0 && quotas.length === 0 && !needHeartbeat) {
@@ -327,6 +389,7 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
           Authorization: `Bearer ${cfg.deviceToken}`,
         },
         body: JSON.stringify({ agent_version: '1.2.1', detected_tier: detectedTier, events: [], quotas: [] }),
+        signal: AbortSignal.timeout(20_000),
       });
       if (resp.ok) lastHeartbeatMs = Date.now();
     } catch {
@@ -335,14 +398,50 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
     return;
   }
 
-  // 分批上传（每批最多 200 条）
+  // 若主目标为云端且本机 127.0.0.1:3845 同时运行，静默镜像同步一份到本机 LumiAI，
+  // 保证 Wind 内的「查询用量 -> Lumi」与总览实时同步 Antigravity / Codex / 电脑端 DeepSeek。
   const batchSize = 200;
+  if (cfg.serverUrl !== localMirrorUrl && (allPending.length > 0 || quotas.length > 0)) {
+    const localToken = process.env.AGY_LOCAL_DEVICE_TOKEN || 'agy_local_default_dev_token';
+    let localSynced = 0;
+    for (let i = 0; i < Math.max(1, Math.ceil(allPending.length / batchSize)); i++) {
+      const chunk = allPending.slice(i * batchSize, (i + 1) * batchSize);
+      const sendQuotas = i === 0 ? quotas : [];
+      try {
+        const resp = await fetch(`${localMirrorUrl}/api/ingest`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${localToken}`,
+          },
+          body: JSON.stringify({
+            agent_version: '1.2.1',
+            detected_tier: detectedTier,
+            events: chunk,
+            quotas: sendQuotas,
+          }),
+        });
+        if (resp.ok) localSynced += chunk.length;
+        else break;
+      } catch {
+        break;
+      }
+    }
+    if (localSynced > 0 || quotas.length > 0) {
+      console.log(
+        `[AGY Collector] 本机镜像 (${localMirrorUrl}) 已同步 ${localSynced} 条事件，配额 ${quotas.length} 条。`,
+      );
+    }
+  }
+
+  // 分批上传（云端 D1 逐条写入，每批 40 条避免超过 Workers 请求超时）
+  const cloudBatchSize = cfg.serverUrl === localMirrorUrl ? 200 : 40;
   let uploadedCount = 0;
   let insertedTotal = 0;
   const remaining: IngestUsageEvent[] = [];
 
-  for (let i = 0; i < Math.max(1, Math.ceil(allPending.length / batchSize)); i++) {
-    const chunk = allPending.slice(i * batchSize, (i + 1) * batchSize);
+  for (let i = 0; i < Math.max(1, Math.ceil(allPending.length / cloudBatchSize)); i++) {
+    const chunk = allPending.slice(i * cloudBatchSize, (i + 1) * cloudBatchSize);
     const sendQuotas = i === 0 ? quotas : [];
     try {
       const resp = await fetch(`${cfg.serverUrl}/api/ingest`, {
@@ -352,11 +451,12 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
           Authorization: `Bearer ${cfg.deviceToken}`,
         },
         body: JSON.stringify({
-          agent_version: '1.2.0',
+          agent_version: '1.2.1',
           detected_tier: detectedTier,
           events: chunk,
           quotas: sendQuotas,
         }),
+        signal: AbortSignal.timeout(30_000),
       });
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
@@ -367,7 +467,7 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
       lastHeartbeatMs = Date.now();
     } catch (err: any) {
       console.error(`[AGY Collector] 上报失败，已暂存本地离线队列等待重试:`, err?.message || err);
-      remaining.push(...allPending.slice(i * batchSize));
+      remaining.push(...allPending.slice(i * cloudBatchSize));
       break;
     }
   }

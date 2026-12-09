@@ -641,7 +641,7 @@ watch(
     localStorage.setItem('agy_theme', v);
     document.documentElement.setAttribute('data-theme', v);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', v === 'light' ? '#e4eaf1' : '#141a24');
+    if (meta) meta.setAttribute('content', v === 'light' ? '#ececef' : '#0a0b0d');
   },
   { immediate: true }
 );
@@ -672,6 +672,7 @@ async function syncDeepSeekNow() {
 }
 
 async function fetchDashboard() {
+  lastFetchAtMs = Date.now();
   loading.value = true;
   errorMsg.value = '';
   try {
@@ -760,10 +761,10 @@ async function submitTierSetting() {
 
 function tierBadgeClass(tier?: string): string {
   if (tier === 'ultra') {
-    return 'bg-gradient-to-r from-[#a855f7] to-[#f59e0b] text-white shadow-[0_2px_8px_rgba(168,85,247,0.35)]';
+    return 'agy-btn-primary';
   }
   if (tier === 'pro') {
-    return 'bg-gradient-to-r from-[#0ea5e9] to-[#6366f1] text-white shadow-[0_2px_8px_rgba(14,165,233,0.3)]';
+    return 'agy-seg text-main font-semibold';
   }
   return 'agy-seg text-sub';
 }
@@ -1474,28 +1475,28 @@ function heatCellClass(level: number): string {
   if (theme.value === 'light') {
     switch (level) {
       case 1:
-        return 'bg-[#cdebd9] border-[#b7e1c8]';
+        return 'bg-[#c9ebdc] border-[#b3e0cc]';
       case 2:
-        return 'bg-[#8fd4b0] border-[#78c69d]';
+        return 'bg-[#86d4b3] border-[#71c5a1]';
       case 3:
-        return 'bg-[#4ab383] border-[#3aa172]';
+        return 'bg-[#3db382] border-[#2ea071]';
       case 4:
-        return 'bg-[#25855a] border-[#1e714c]';
+        return 'bg-[#178259] border-[#116d49]';
       default:
-        return 'bg-[#e6ecf2] border-[#d7dfe8]';
+        return 'bg-black/[0.045] border-black/[0.06]';
     }
   }
   switch (level) {
     case 1:
-      return 'bg-[#355c52] border-[#427064]';
+      return 'bg-[#173c32] border-[#215144]';
     case 2:
-      return 'bg-[#468573] border-[#559c87]';
+      return 'bg-[#1f624f] border-[#2b7a63]';
     case 3:
-      return 'bg-[#5bb59a] border-[#70c8ad]';
+      return 'bg-[#2a9474] border-[#39ac89]';
     case 4:
-      return 'bg-[#86e3c4] border-[#a8f0d7]';
+      return 'bg-[#43cc9e] border-[#66ddb5]';
     default:
-      return 'bg-[#4a5360] border-white/10';
+      return 'bg-white/[0.055] border-white/[0.08]';
   }
 }
 
@@ -1541,6 +1542,48 @@ const rangeTabIndex = computed(() => {
 });
 
 const isScrolled = ref(false);
+let lastFetchAtMs = 0;
+
+const hasAnyModalOpen = computed(
+  () =>
+    showCalibrate.value ||
+    showFamily.value ||
+    showManualModal.value ||
+    showImportModal.value ||
+    showTierModal.value ||
+    showTabManager.value ||
+    showKeyModal.value
+);
+
+function closeAllModals() {
+  showCalibrate.value = false;
+  showFamily.value = false;
+  showManualModal.value = false;
+  showImportModal.value = false;
+  showTierModal.value = false;
+  showTabManager.value = false;
+  showKeyModal.value = false;
+}
+
+watch(hasAnyModalOpen, (open) => {
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = open ? 'hidden' : '';
+  }
+});
+
+function handleGlobalKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && hasAnyModalOpen.value) {
+    closeAllModals();
+  }
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible' && Date.now() - lastFetchAtMs > 60_000 && !loading.value) {
+    lastFetchAtMs = Date.now();
+    fetchDashboard();
+  }
+}
+
 function handleWindowScroll() {
   isScrolled.value = window.scrollY > 10;
 }
@@ -1553,46 +1596,52 @@ function handleGlassPointerMove(e: PointerEvent) {
 }
 
 onMounted(() => {
+  lastFetchAtMs = Date.now();
   fetchDashboard();
   fetchPricingCatalog();
   handleWindowScroll();
   window.addEventListener('scroll', handleWindowScroll, { passive: true });
+  window.addEventListener('keydown', handleGlobalKeydown);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleWindowScroll);
+  window.removeEventListener('keydown', handleGlobalKeydown);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  document.body.style.overflow = '';
 });
 </script>
 
 <template>
   <div class="relative min-h-screen bg-transparent text-main pb-14">
-    <!-- 液态玻璃底层极光氛围层 -->
+    <!-- 雕塑级静态中性丝绸光影背景（零耗电动画，为高透液态玻璃提供真实折射层次） -->
     <div class="liquid-bg" aria-hidden="true">
-      <div class="liquid-orb liquid-orb-1" />
-      <div class="liquid-orb liquid-orb-2" />
-      <div class="liquid-orb liquid-orb-3" />
+      <div class="liquid-silk liquid-silk-1" />
+      <div class="liquid-silk liquid-silk-2" />
+      <div class="liquid-silk liquid-silk-3" />
     </div>
 
     <!-- 顶部滚动边缘渐隐层（Scroll Edge Effect） -->
     <div :class="['lg-scroll-edge', isScrolled && 'is-scrolled']" aria-hidden="true" />
 
-    <div class="relative z-10 mx-auto max-w-6xl px-3.5 sm:px-6 pt-2.5 sm:pt-5">
-      <!-- 悬浮 Liquid Glass 顶部导航胶囊（Navigation Layer） -->
+    <div class="relative z-10 mx-auto max-w-[1180px] px-3 sm:px-6 pt-2.5 sm:pt-5">
+      <!-- 悬浮光学 Liquid Glass 顶部导航透镜 Dock -->
       <header
         @pointermove="handleGlassPointerMove"
         :class="[
-          'sticky top-2.5 z-30 lg-chrome px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 mb-3',
+          'sticky top-2.5 z-30 lg-chrome px-3 sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-2 mb-3',
           isScrolled && 'is-scrolled',
         ]"
       >
-        <div class="flex flex-col min-w-0">
-          <div class="flex items-center gap-1.5">
-            <img
-              src="/icon-192.png?v=2"
-              alt="LumiAI"
-              class="w-5 h-5 sm:w-6 sm:h-6 rounded-lg shadow-[0_2px_8px_rgba(15,23,42,0.16)] shrink-0"
-            />
-            <h1 class="text-[16px] sm:text-lg font-semibold tracking-tight text-main shrink-0 leading-tight">
+        <div class="flex items-center gap-2 min-w-0">
+          <img
+            src="/icon-192.png?v=2"
+            alt="LumiAI"
+            class="w-6 h-6 sm:w-[26px] sm:h-[26px] rounded-full shrink-0"
+          />
+          <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <h1 class="text-[15px] sm:text-[16px] font-semibold tracking-tight text-main shrink-0 leading-none">
               LumiAI
             </h1>
             <button
@@ -1600,20 +1649,30 @@ onBeforeUnmount(() => {
               @click="openTierModal()"
               :title="data.is_admin ? '点击切换/锁定套餐档位' : '当前套餐'"
               :class="[
-                'px-1.5 sm:px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-bold tracking-wide uppercase shrink-0 transition active:scale-95',
+                'px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-semibold tracking-wider uppercase shrink-0 transition active:scale-95',
                 tierBadgeClass(data.plan.tier),
               ]"
             >
               {{ data.plan.tier }}
             </button>
+            <span class="hidden sm:inline text-[11px] text-muted tabular-nums whitespace-nowrap ml-0.5">
+              {{ formattedUpdateTime }} 更新
+            </span>
           </div>
-          <span class="text-[10px] sm:text-[11px] text-muted tabular-nums mt-0.5 pl-6.5 sm:pl-7.5 whitespace-nowrap">
-            更新于 {{ formattedUpdateTime }}
-          </span>
         </div>
 
         <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-[10px] sm:text-[11px] lg-slider-track">
+          <!-- 手机端超紧凑单胶囊单位切换，为顶栏留出呼吸感 -->
+          <button
+            @click="unit = unit === 'en' ? 'cn' : 'en'"
+            title="切换数字单位（M/B ↔ 万/亿）"
+            class="sm:hidden h-6 px-2.5 rounded-full agy-seg text-[10.5px] font-medium text-main active:scale-95 transition whitespace-nowrap"
+          >
+            {{ unit === 'en' ? 'M/B' : '万/亿' }}
+          </button>
+
+          <!-- 桌面端双段弹性滑块单位切换 -->
+          <div class="hidden sm:grid relative grid-cols-2 rounded-full agy-seg p-[3px] text-[11px] lg-slider-track">
             <span
               class="lg-slider-thumb"
               :style="{
@@ -1624,8 +1683,8 @@ onBeforeUnmount(() => {
             <button
               @click="unit = 'en'"
               :class="[
-                'relative z-10 px-2 sm:px-2.5 py-0.5 rounded-full transition-colors text-center whitespace-nowrap',
-                unit === 'en' ? 'text-white font-semibold' : 'text-sub hover:text-main',
+                'relative z-10 px-2.5 py-0.5 rounded-full transition-colors text-center whitespace-nowrap',
+                unit === 'en' ? 'lg-seg-active' : 'text-sub hover:text-main',
               ]"
             >
               M/B
@@ -1633,8 +1692,8 @@ onBeforeUnmount(() => {
             <button
               @click="unit = 'cn'"
               :class="[
-                'relative z-10 px-2 sm:px-2.5 py-0.5 rounded-full transition-colors text-center whitespace-nowrap',
-                unit === 'cn' ? 'text-white font-semibold' : 'text-sub hover:text-main',
+                'relative z-10 px-2.5 py-0.5 rounded-full transition-colors text-center whitespace-nowrap',
+                unit === 'cn' ? 'lg-seg-active' : 'text-sub hover:text-main',
               ]"
             >
               万/亿
@@ -1643,18 +1702,57 @@ onBeforeUnmount(() => {
 
           <button
             @click="theme = theme === 'light' ? 'dark' : 'light'"
-            :title="theme === 'light' ? '切换为夜间液态玻璃' : '切换为日间液态玻璃'"
-            class="h-7 w-7 sm:h-8 sm:w-8 lg-icon-btn flex items-center justify-center text-sub hover:text-main text-xs"
+            :title="theme === 'light' ? '切换为夜间黑钛液态玻璃' : '切换为日间钛银液态玻璃'"
+            class="h-7 w-7 sm:h-8 sm:w-8 lg-icon-bare"
           >
-            {{ theme === 'light' ? '🌙' : '☀️' }}
+            <svg
+              v-if="theme === 'light'"
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+            <svg
+              v-else
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" />
+              <path d="m19.07 4.93-1.41 1.41" />
+            </svg>
           </button>
 
           <button
             @click="fetchDashboard"
             title="刷新数据"
-            class="h-7 w-7 sm:h-8 sm:w-8 lg-icon-btn flex items-center justify-center text-sub hover:text-main"
+            class="h-7 w-7 sm:h-8 sm:w-8 lg-icon-bare"
           >
-            <svg :class="['w-3.5 h-3.5', loading && 'animate-spin']" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg
+              :class="['w-4 h-4', loading && 'animate-spin']"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <polyline points="21 3 21 9 15 9" />
             </svg>
@@ -1663,9 +1761,17 @@ onBeforeUnmount(() => {
           <button
             @click="openFamilyCenter('members')"
             title="共享组 / API 余额池 / 预警管理"
-            class="h-7 w-7 sm:h-8 sm:w-8 lg-icon-btn flex items-center justify-center text-[#3fa577]"
+            class="h-7 w-7 sm:h-8 sm:w-8 lg-icon-bare"
           >
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
               <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
               <circle cx="9" cy="7" r="4" />
               <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
@@ -1676,9 +1782,17 @@ onBeforeUnmount(() => {
           <button
             @click="showKeyModal = true"
             title="密钥与权限设置"
-            class="h-7 w-7 sm:h-8 sm:w-8 lg-icon-btn flex items-center justify-center text-[#d99b1e]"
+            class="h-7 w-7 sm:h-8 sm:w-8 lg-icon-bare"
           >
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
               <circle cx="7.5" cy="15.5" r="5.5" />
               <path d="m21 2-9.6 9.6" />
               <path d="m15.5 7.5 3 3L22 7l-3-3" />
@@ -1687,35 +1801,30 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <!-- 独立平台分栏：同心胶囊轨道 + 自定义排序与折叠 -->
+      <!-- 独立平台分栏：26–28px 纤细微透胶囊 + 自定义排序与折叠 -->
       <div class="mb-2.5 flex flex-col gap-1.5">
-        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-full agy-seg p-1">
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+          <button
+            @click="platform = 'all'"
+            :class="[
+              'h-7 px-3 rounded-full text-[11.5px] sm:text-xs flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 active:scale-[0.97]',
+              platform === 'all' ? 'lg-pill-active' : 'agy-pill',
+            ]"
+          >
+            <span>全部平台</span>
+          </button>
+
           <button
             v-for="p in pinnedPlatformItems"
             :key="p.key"
             @click="platform = p.key"
             :class="[
-              'py-1.5 px-3 rounded-full text-[11px] sm:text-xs flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 active:scale-[0.97]',
-              platform === p.key
-                ? 'lg-pill-active'
-                : 'text-sub hover:text-main border border-transparent',
+              'h-7 px-3 rounded-full text-[11.5px] sm:text-xs flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 active:scale-[0.97]',
+              platform === p.key ? 'lg-pill-active' : 'agy-pill',
             ]"
           >
             <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: p.dot }" />
             <span>{{ p.label }}</span>
-          </button>
-
-          <button
-            @click="platform = 'all'"
-            :class="[
-              'py-1.5 px-3 rounded-full text-[11px] sm:text-xs flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 active:scale-[0.97]',
-              platform === 'all'
-                ? 'lg-pill-active'
-                : 'text-sub hover:text-main border border-transparent',
-            ]"
-          >
-            <span class="w-1.5 h-1.5 rounded-full shrink-0 bg-[#64748b]" />
-            <span>全部平台</span>
           </button>
 
           <!-- 折叠区展开开关 -->
@@ -1723,23 +1832,32 @@ onBeforeUnmount(() => {
             v-if="foldedPlatformItems.length > 0"
             @click="showCnPlatforms = !showCnPlatforms"
             :class="[
-              'py-1.5 px-3 rounded-full text-[11px] sm:text-xs flex items-center justify-center gap-1 transition-all whitespace-nowrap shrink-0 active:scale-[0.97]',
-              isFoldedPlatformActive || showCnPlatforms
-                ? 'lg-pill-active'
-                : 'text-sub hover:text-main border border-transparent',
+              'h-7 px-3 rounded-full text-[11.5px] sm:text-xs flex items-center justify-center gap-1 transition-all whitespace-nowrap shrink-0 active:scale-[0.97]',
+              isFoldedPlatformActive || showCnPlatforms ? 'lg-pill-active' : 'agy-pill',
             ]"
           >
             <span>{{ activeFoldedLabel }}</span>
             <span class="text-[10px] opacity-75">{{ showCnPlatforms ? '▴' : '▾' }}</span>
           </button>
 
-          <!-- 自定义排序 / 置顶折叠设置按钮 -->
+          <!-- 自定义排序 / 置顶折叠设置按钮（裸放细线齿轮） -->
           <button
             @click="showTabManager = true"
             title="自定义平台标签顺序与折叠"
-            class="ml-auto py-1.5 px-2.5 rounded-full text-xs text-sub hover:text-main transition shrink-0 active:scale-95"
+            class="ml-auto h-7 w-7 lg-icon-bare shrink-0"
           >
-            ⚙
+            <svg
+              class="w-3.5 h-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
           </button>
         </div>
 
@@ -1747,18 +1865,16 @@ onBeforeUnmount(() => {
         <Transition name="lg-slide">
           <div
             v-if="showCnPlatforms && foldedPlatformItems.length > 0"
-            class="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-full agy-seg p-1"
+            class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
           >
-            <span class="text-[10px] text-muted px-2.5 shrink-0">更多</span>
+            <span class="text-[10px] text-muted px-1 shrink-0">更多</span>
             <button
               v-for="c in foldedPlatformItems"
               :key="c.key"
               @click="platform = c.key"
               :class="[
-                'py-1 px-2.5 rounded-full text-[11px] flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 active:scale-[0.97]',
-                platform === c.key
-                  ? 'lg-pill-active'
-                  : 'text-sub hover:text-main border border-transparent',
+                'h-[26px] px-2.5 rounded-full text-[11px] flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 active:scale-[0.97]',
+                platform === c.key ? 'lg-pill-active' : 'agy-pill',
               ]"
             >
               <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: c.dot }" />
@@ -1768,40 +1884,72 @@ onBeforeUnmount(() => {
         </Transition>
       </div>
 
-      <!-- 时间维度切换条（液态弹性滑块） -->
-      <div class="relative grid grid-cols-5 rounded-full agy-seg p-[3px] mb-2.5 lg-slider-track">
-        <span
-          class="lg-slider-thumb"
-          :style="{
-            width: 'calc((100% - 6px) / 5)',
-            transform: `translateX(${rangeTabIndex * 100}%)`,
-          }"
-        />
-        <button
-          v-for="tab in RANGE_TABS"
-          :key="tab.key"
-          @click="range = tab.key"
-          :class="[
-            'relative z-10 py-1.5 rounded-full text-xs sm:text-sm transition-colors',
-            range === tab.key
-              ? 'text-white font-semibold'
-              : 'text-sub hover:text-main',
-          ]"
+      <!-- 时间维度切换条 + 管理员家庭成员视角条（桌面端同行左右分布，手机端自然堆叠） -->
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 mb-3">
+        <div class="relative grid grid-cols-5 rounded-full agy-seg-glass p-[3px] lg-slider-track lg:min-w-[300px]">
+          <span
+            class="lg-slider-thumb"
+            :style="{
+              width: 'calc((100% - 6px) / 5)',
+              transform: `translateX(${rangeTabIndex * 100}%)`,
+            }"
+          />
+          <button
+            v-for="tab in RANGE_TABS"
+            :key="tab.key"
+            @click="range = tab.key"
+            :class="[
+              'relative z-10 h-6 sm:h-[26px] rounded-full text-[11.5px] sm:text-xs transition-colors flex items-center justify-center',
+              range === tab.key ? 'lg-seg-active' : 'text-sub hover:text-main',
+            ]"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+
+        <!-- 管理员专属：家庭组成员独立视角切换条（仅管理员可见，普通成员彻底隐藏） -->
+        <div
+          v-if="data && data.is_admin && data.members.length > 0"
+          class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
         >
-          {{ tab.label }}
-        </button>
+          <button
+            @click="selectedMember = 'all'"
+            :class="[
+              'h-7 px-3 rounded-full text-[11.5px] sm:text-xs whitespace-nowrap transition active:scale-95 shrink-0',
+              selectedMember === 'all' ? 'lg-tint-active' : 'agy-pill',
+            ]"
+          >
+            全家庭组 ({{ data.member_count }})
+          </button>
+          <button
+            v-for="m in data.members"
+            :key="m.id"
+            @click="selectedMember = m.id"
+            :class="[
+              'h-7 px-2.5 rounded-full text-[11.5px] sm:text-xs whitespace-nowrap flex items-center gap-1.5 transition active:scale-95 shrink-0',
+              selectedMember === m.id ? 'lg-pill-active' : 'agy-pill',
+            ]"
+          >
+            <span
+              class="w-1.5 h-1.5 rounded-full shrink-0"
+              :style="{ backgroundColor: isOnline(m.last_seen_at_ms) ? '#10b981' : '#868a92' }"
+            />
+            <span>{{ m.name }}</span>
+            <span class="text-[9px] uppercase opacity-70">{{ m.plan_tier }}</span>
+          </button>
+        </div>
       </div>
 
       <!-- 按日选择器（仅在「按日」模式下弹性展开） -->
       <Transition name="lg-slide">
         <div
           v-if="range === 'day'"
-          class="flex flex-wrap items-center justify-between gap-2 rounded-3xl agy-card px-3.5 py-2 mb-3.5"
+          class="flex flex-wrap items-center justify-between gap-2 agy-card px-3.5 py-2 mb-3"
         >
           <div class="flex items-center gap-1.5">
             <button
               @click="stepSelectedDate(-1)"
-              class="px-3 py-1 rounded-full agy-seg text-xs text-sub hover:text-main active:scale-95 transition"
+              class="h-7 px-3 rounded-full agy-seg text-xs text-sub hover:text-main active:scale-95 transition"
               title="前一天"
             >
               ‹ 前一天
@@ -1810,12 +1958,12 @@ onBeforeUnmount(() => {
               type="date"
               v-model="selectedDate"
               :max="todayYmd"
-              class="agy-seg rounded-full px-3 py-1 text-xs sm:text-sm font-medium text-main tabular-nums focus:outline-none focus:ring-2 focus:ring-[#689f4e]/45"
+              class="agy-input rounded-full h-7 px-3 text-xs font-medium text-main tabular-nums"
             />
             <button
               @click="stepSelectedDate(1)"
               :disabled="selectedDate >= todayYmd"
-              class="px-3 py-1 rounded-full agy-seg text-xs text-sub hover:text-main disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition"
+              class="h-7 px-3 rounded-full agy-seg text-xs text-sub hover:text-main disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition"
               title="后一天"
             >
               后一天 ›
@@ -1833,47 +1981,13 @@ onBeforeUnmount(() => {
             <button
               v-if="selectedDate !== todayYmd"
               @click="selectedDate = todayYmd"
-              class="px-2.5 py-0.5 rounded-full bg-[#689f4e]/15 text-[#2d9d6a] hover:bg-[#689f4e]/25 font-medium active:scale-95 transition"
+              class="px-2.5 py-0.5 rounded-full agy-btn-primary text-[11px] active:scale-95 transition"
             >
               回今天
             </button>
           </div>
         </div>
       </Transition>
-
-      <!-- 管理员专属：家庭组成员独立视角切换条（仅管理员可见，普通成员彻底隐藏） -->
-      <div
-        v-if="data && data.is_admin && data.members.length > 0"
-        class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2 mb-1.5"
-      >
-        <span class="text-[10px] font-medium text-muted shrink-0 px-1.5">👑 视角</span>
-        <button
-          @click="selectedMember = 'all'"
-          :class="[
-            'px-3 py-1 rounded-full text-xs whitespace-nowrap border transition active:scale-95',
-            selectedMember === 'all'
-              ? 'lg-tint-active border-transparent'
-              : 'agy-seg text-sub hover:text-main border-transparent',
-          ]"
-        >
-          全家庭组 ({{ data.member_count }})
-        </button>
-        <button
-          v-for="m in data.members"
-          :key="m.id"
-          @click="selectedMember = m.id"
-          :class="[
-            'px-3 py-1 rounded-full text-xs whitespace-nowrap border flex items-center gap-1.5 transition active:scale-95',
-            selectedMember === m.id
-              ? 'lg-pill-active border-[#689f4e]/50'
-              : 'agy-seg text-sub hover:text-main border-transparent',
-          ]"
-        >
-          <span class="w-1.5 h-1.5 rounded-full" :style="{ backgroundColor: isOnline(m.last_seen_at_ms) ? '#22c55e' : '#94a3b8' }" />
-          <span>{{ m.name }}</span>
-          <span class="text-[9px] uppercase opacity-75">{{ m.plan_tier }}</span>
-        </button>
-      </div>
 
       <div v-if="errorMsg" class="mb-3 rounded-2xl agy-error-banner px-3.5 py-2.5 text-xs">
         {{ errorMsg }}
@@ -1887,15 +2001,15 @@ onBeforeUnmount(() => {
           <section v-if="platform === 'antigravity' || platform === 'all'" class="agy-card p-3.5 sm:p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div class="flex items-center gap-2">
-                <span class="text-sm font-medium text-main">
+                <span class="text-sm font-semibold tracking-tight text-main">
                   Antigravity {{ quotaWindow === '5h' ? '5 小时窗口' : '本周剩余' }}
                 </span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] agy-subcard text-sub border border-white/[0.05]">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium agy-badge-jade">
                   {{ data.quotas.gemini.source === 'auto' || data.quotas.claude.source === 'auto' ? '官方实时' : '智能估算' }}
                 </span>
               </div>
               <div class="flex items-center gap-1.5">
-                <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-[10px] lg-slider-track">
+                <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-[10px] sm:text-[11px] lg-slider-track">
                   <span
                     class="lg-slider-thumb"
                     :style="{
@@ -1905,20 +2019,20 @@ onBeforeUnmount(() => {
                   />
                   <button
                     @click="quotaWindow = 'weekly'"
-                    :class="['relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap', quotaWindow === 'weekly' ? 'text-white font-semibold' : 'text-sub hover:text-main']"
+                    :class="['relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap', quotaWindow === 'weekly' ? 'lg-seg-active' : 'text-sub hover:text-main']"
                   >
                     本周
                   </button>
                   <button
                     @click="quotaWindow = '5h'"
-                    :class="['relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap', quotaWindow === '5h' ? 'text-white font-semibold' : 'text-sub hover:text-main']"
+                    :class="['relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap', quotaWindow === '5h' ? 'lg-seg-active' : 'text-sub hover:text-main']"
                   >
                     5小时
                   </button>
                 </div>
                 <button
                   @click="openCalibrate('gemini')"
-                  class="px-2.5 py-1 rounded-full text-xs agy-subcard text-main active:scale-95 transition"
+                  class="h-[26px] px-2.5 rounded-full text-[11px] agy-seg text-sub hover:text-main active:scale-95 transition"
                 >
                   校准
                 </button>
@@ -1930,17 +2044,17 @@ onBeforeUnmount(() => {
                 v-for="q in activeQuotaPair"
                 :key="q.pool"
                 @click="openCalibrate(q.pool.startsWith('claude') ? 'claude' : 'gemini')"
-                class="agy-subcard p-3 cursor-pointer hover:border-white/15 transition"
+                class="agy-subcard p-3 cursor-pointer transition"
               >
                 <div class="flex items-center justify-between mb-2">
                   <div class="flex items-center gap-1.5 text-xs font-medium text-main">
                     <span
-                      class="w-2 h-2 rounded-full"
-                      :class="q.pool.startsWith('gemini') ? 'bg-[#58c49a]' : 'bg-[#fb923c]'"
+                      class="w-1.5 h-1.5 rounded-full"
+                      :class="q.pool.startsWith('gemini') ? 'bg-[#10a37f]' : 'bg-[#d9912a]'"
                     />
                     {{ q.label }}
                   </div>
-                  <span class="text-sm font-semibold tabular-nums text-[#2d9d6a]">
+                  <span class="text-sm font-semibold tabular-nums text-main">
                     {{ q.remaining_pct.toFixed(1).replace(/\.0$/, '') }}%
                   </span>
                 </div>
@@ -1949,13 +2063,13 @@ onBeforeUnmount(() => {
                     class="h-full rounded-full transition-all duration-500"
                     :style="{
                       width: `${Math.max(2, q.remaining_pct)}%`,
-                      backgroundColor: q.remaining_pct > 25 ? '#66c28f' : '#e87979',
+                      backgroundColor: q.remaining_pct > 25 ? '#10a37f' : '#e5484d',
                     }"
                   />
                 </div>
                 <div class="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-muted">
                   <span class="truncate">{{ q.reset_label }}</span>
-                  <span v-if="q.estimated_hours_left" class="shrink-0 tabular-nums text-[#2d9d6a]">
+                  <span v-if="q.estimated_hours_left" class="shrink-0 tabular-nums text-jade font-medium">
                     约撑 {{ q.estimated_hours_left >= 24 ? `${Math.round(q.estimated_hours_left / 24)}天` : `${q.estimated_hours_left}h` }}
                   </span>
                 </div>
@@ -1967,8 +2081,8 @@ onBeforeUnmount(() => {
           <section v-if="platform === 'deepseek'" class="agy-card p-3.5 sm:p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="w-2 h-2 rounded-full bg-[#3b82f6] shrink-0" />
-                <span class="text-sm font-medium text-main">DeepSeek 官方余额</span>
+                <span class="w-1.5 h-1.5 rounded-full bg-[#38bdf8] shrink-0" />
+                <span class="text-sm font-semibold tracking-tight text-main">DeepSeek 官方余额</span>
                 <span class="px-2 py-0.5 rounded-full text-[10px] agy-seg text-sub shrink-0">
                   {{ data.deepseek_balance?.configured ? '30m 自动同步' : '待配置 Key' }}
                 </span>
@@ -1977,27 +2091,27 @@ onBeforeUnmount(() => {
                 v-if="data.is_admin && data.deepseek_balance?.configured"
                 @click="syncDeepSeekNow"
                 :disabled="dsSyncing"
-                class="px-2.5 py-1 rounded-lg text-xs bg-[#3b82f6] text-white font-medium hover:opacity-90 disabled:opacity-50 shrink-0"
+                class="h-[26px] px-3 rounded-full text-[11px] agy-btn-primary disabled:opacity-50 shrink-0"
               >
                 {{ dsSyncing ? '同步中...' : '立即同步' }}
               </button>
             </div>
             <div v-if="data.deepseek_balance?.configured" class="grid grid-cols-3 gap-2">
-              <div class="agy-subcard p-2.5">
+              <div class="agy-subcard p-2.5 sm:p-3">
                 <div class="text-[11px] text-sub mb-1">总余额</div>
-                <div class="text-lg font-bold tabular-nums text-main">
+                <div class="text-base sm:text-lg font-bold tracking-tight tabular-nums text-main">
                   {{ data.deepseek_balance.currency === 'CNY' ? '¥' : '$' }}{{ data.deepseek_balance.total_balance.toFixed(2) }}
                 </div>
               </div>
-              <div class="agy-subcard p-2.5">
+              <div class="agy-subcard p-2.5 sm:p-3">
                 <div class="text-[11px] text-sub mb-1">充值余额</div>
-                <div class="text-base font-semibold tabular-nums text-main">
+                <div class="text-sm sm:text-base font-semibold tabular-nums text-main">
                   {{ data.deepseek_balance.currency === 'CNY' ? '¥' : '$' }}{{ data.deepseek_balance.topped_up_balance.toFixed(2) }}
                 </div>
               </div>
-              <div class="agy-subcard p-2.5">
+              <div class="agy-subcard p-2.5 sm:p-3">
                 <div class="text-[11px] text-sub mb-1">赠送余额</div>
-                <div class="text-base font-semibold tabular-nums text-main">
+                <div class="text-sm sm:text-base font-semibold tabular-nums text-main">
                   {{ data.deepseek_balance.currency === 'CNY' ? '¥' : '$' }}{{ data.deepseek_balance.granted_balance.toFixed(2) }}
                 </div>
               </div>
@@ -2035,7 +2149,7 @@ onBeforeUnmount(() => {
                 </span>
                 <span
                   v-if="currentPlatformProvenance"
-                  class="px-1.5 py-0.5 rounded-full text-[10px] agy-seg text-sub font-normal shrink-0"
+                  class="px-2 py-0.5 rounded-full text-[10px] agy-seg text-sub font-normal shrink-0"
                 >
                   {{ currentPlatformProvenance.label }}
                 </span>
@@ -2053,13 +2167,13 @@ onBeforeUnmount(() => {
             <div v-if="platform !== 'codex' && platform !== 'claude_code'" class="flex items-center gap-1.5 shrink-0">
               <button
                 @click="openImportModal(platform)"
-                class="px-2.5 py-1.5 rounded-lg agy-subcard border border-white/10 text-main text-xs hover:opacity-90"
+                class="h-7 px-3 rounded-full agy-seg text-main text-xs hover:opacity-90 active:scale-95 transition"
               >
                 一键导入
               </button>
               <button
                 @click="openManualModal(platform)"
-                class="px-2.5 py-1.5 rounded-lg bg-[#689f4e] text-white text-xs font-semibold hover:opacity-90"
+                class="h-7 px-3 rounded-full agy-btn-primary text-xs"
               >
                 + 记一笔
               </button>
@@ -2068,18 +2182,18 @@ onBeforeUnmount(() => {
 
           <!-- 1C. 全部平台视角：常用平台 + 可折叠国模分布卡片 -->
           <section v-if="platform === 'all'" class="agy-card p-3.5 sm:p-4">
-            <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center justify-between gap-2 mb-3">
               <div class="flex items-center gap-2">
-                <span class="text-sm font-medium text-main">各平台分布</span>
+                <span class="text-sm font-semibold tracking-tight text-main">各平台分布</span>
                 <button
                   v-if="hiddenCnSummaryCount > 0"
                   @click="showAllCnSummary = !showAllCnSummary"
-                  class="px-2 py-0.5 rounded-full text-[10px] agy-seg text-sub hover:text-main transition"
+                  class="h-6 px-2.5 rounded-full text-[10px] agy-seg text-sub hover:text-main transition"
                 >
                   {{ showAllCnSummary ? '收起无用量国模 ▴' : `展开 ${hiddenCnSummaryCount} 个国模 ▾` }}
                 </button>
               </div>
-              <button @click="openManualModal('chatgpt')" class="text-xs text-[#689f4e] font-medium hover:underline">
+              <button @click="openManualModal('chatgpt')" class="h-[26px] px-3 rounded-full agy-btn-primary text-[11px]">
                 + 快捷记一笔
               </button>
             </div>
@@ -2088,7 +2202,7 @@ onBeforeUnmount(() => {
                 v-for="pl in visibleSummaryPlatforms"
                 :key="pl.platform"
                 @click="platform = pl.platform"
-                class="agy-subcard p-2.5 cursor-pointer hover:border-white/15 transition"
+                class="agy-subcard p-2.5 sm:p-3 cursor-pointer transition"
               >
                 <div class="flex items-center justify-between text-[11px] mb-1">
                   <span class="flex items-center gap-1.5 font-medium text-main">
@@ -2097,10 +2211,10 @@ onBeforeUnmount(() => {
                   </span>
                   <span class="text-muted tabular-nums">{{ pl.share_pct.toFixed(0) }}%</span>
                 </div>
-                <div class="text-sm font-semibold tabular-nums text-main">{{ formatTokens(pl.total_tokens, unit) }}</div>
+                <div class="text-sm sm:text-[15px] font-semibold tabular-nums text-main">{{ formatTokens(pl.total_tokens, unit) }}</div>
                 <div class="flex items-center justify-between text-[11px] text-muted tabular-nums mt-0.5">
                   <span>{{ fmtUsd(pl.cost_usd) }}</span>
-                  <span v-if="pl.provenance && pl.provenance !== 'none'" class="text-[9px] opacity-80">
+                  <span v-if="pl.provenance && pl.provenance !== 'none'" class="text-[9px] opacity-85">
                     {{ pl.provenance_label }}
                   </span>
                 </div>
@@ -2113,23 +2227,23 @@ onBeforeUnmount(() => {
             <div class="agy-card p-3.5 sm:p-4 flex flex-col justify-between">
               <div class="flex items-center justify-between gap-1 mb-2">
                 <span class="text-xs text-sub">总 Tokens</span>
-                <span class="px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/15 text-[#2d9d6a] tabular-nums">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium agy-badge-jade tabular-nums">
                   命中 {{ data.totals.cache_hit_pct.toFixed(1) }}%
                 </span>
               </div>
-              <div class="text-2xl sm:text-[26px] font-bold tracking-tight tabular-nums text-main mb-2.5">
+              <div class="text-[22px] sm:text-[26px] font-bold tracking-tight tabular-nums text-main mb-2.5">
                 {{ formatTokens(data.totals.total_tokens, unit) }}
               </div>
-              <div class="h-1.5 w-full rounded-full agy-track overflow-hidden flex gap-[1px]">
-                <div class="h-full bg-[#5ec4c7]" :style="{ width: `${tokenBarWidths.input}%` }" />
-                <div class="h-full bg-[#77c88a]" :style="{ width: `${tokenBarWidths.cache}%` }" />
-                <div class="h-full bg-[#d4a656]" :style="{ width: `${tokenBarWidths.output}%` }" />
+              <div class="h-1.5 w-full rounded-full agy-track overflow-hidden flex gap-[1.5px]">
+                <div class="h-full bg-[#2ea6b8]" :style="{ width: `${tokenBarWidths.input}%` }" />
+                <div class="h-full bg-[#10a37f]" :style="{ width: `${tokenBarWidths.cache}%` }" />
+                <div class="h-full bg-[#d9912a]" :style="{ width: `${tokenBarWidths.output}%` }" />
               </div>
             </div>
 
             <div class="agy-card p-3.5 sm:p-4 flex flex-col justify-between">
               <div class="text-xs text-sub mb-2">花费额度</div>
-              <div class="text-2xl sm:text-[26px] font-bold tracking-tight tabular-nums text-main mb-2.5">
+              <div class="text-[22px] sm:text-[26px] font-bold tracking-tight tabular-nums text-main mb-2.5">
                 {{ fmtUsd(data.totals.cost_usd) }}
               </div>
               <div class="text-[11px] text-muted tabular-nums">
@@ -2138,38 +2252,55 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <!-- 3. 输入 / 缓存 / 输出 三列明细 -->
-          <section class="grid grid-cols-3 gap-2.5">
-            <div class="agy-card p-3">
-              <div class="flex items-center gap-1.5 text-[11px] text-sub mb-1.5">
-                <span class="w-1.5 h-1.5 rounded-full bg-[#5ec4c7]" />
+          <!-- 3. 输入 / 缓存 / 输出 三列明细（手机端合一液态玻璃横条，桌面端三格并列） -->
+          <section class="agy-card px-3 py-2.5 sm:hidden flex items-center justify-between divide-x divide-black/[0.06] dark:divide-white/[0.08]">
+            <div class="flex-1 flex items-center justify-center gap-1.5 text-xs pr-2">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#2ea6b8] shrink-0" />
+              <span class="text-sub">输入</span>
+              <span class="font-semibold tabular-nums text-main">{{ formatTokens(data.totals.input_tokens, unit) }}</span>
+            </div>
+            <div class="flex-1 flex items-center justify-center gap-1.5 text-xs px-2">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#10a37f] shrink-0" />
+              <span class="text-sub">缓存</span>
+              <span class="font-semibold tabular-nums text-main">{{ formatTokens(data.totals.cache_read_tokens, unit) }}</span>
+            </div>
+            <div class="flex-1 flex items-center justify-center gap-1.5 text-xs pl-2">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#d9912a] shrink-0" />
+              <span class="text-sub">输出</span>
+              <span class="font-semibold tabular-nums text-main">{{ formatTokens(data.totals.output_tokens, unit) }}</span>
+            </div>
+          </section>
+          <section class="hidden sm:grid grid-cols-3 gap-2.5">
+            <div class="agy-card px-3.5 py-2.5 flex items-center justify-between">
+              <div class="flex items-center gap-1.5 text-xs text-sub">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#2ea6b8]" />
                 输入
               </div>
-              <div class="text-[15px] sm:text-lg font-semibold tabular-nums text-main">
+              <div class="text-[15px] font-semibold tabular-nums text-main">
                 {{ formatTokens(data.totals.input_tokens, unit) }}
               </div>
             </div>
-            <div class="agy-card p-3">
-              <div class="flex items-center gap-1.5 text-[11px] text-sub mb-1.5">
-                <span class="w-1.5 h-1.5 rounded-full bg-[#77c88a]" />
+            <div class="agy-card px-3.5 py-2.5 flex items-center justify-between">
+              <div class="flex items-center gap-1.5 text-xs text-sub">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#10a37f]" />
                 缓存
               </div>
-              <div class="text-[15px] sm:text-lg font-semibold tabular-nums text-main">
+              <div class="text-[15px] font-semibold tabular-nums text-main">
                 {{ formatTokens(data.totals.cache_read_tokens, unit) }}
               </div>
             </div>
-            <div class="agy-card p-3">
-              <div class="flex items-center gap-1.5 text-[11px] text-sub mb-1.5">
-                <span class="w-1.5 h-1.5 rounded-full bg-[#d4a656]" />
+            <div class="agy-card px-3.5 py-2.5 flex items-center justify-between">
+              <div class="flex items-center gap-1.5 text-xs text-sub">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#d9912a]" />
                 输出
               </div>
-              <div class="text-[15px] sm:text-lg font-semibold tabular-nums text-main">
+              <div class="text-[15px] font-semibold tabular-nums text-main">
                 {{ formatTokens(data.totals.output_tokens, unit) }}
               </div>
             </div>
           </section>
 
-          <!-- 4. 模型消耗明细（带按平台自动切换的二次元二创主题背景 + 一键开关） -->
+          <!-- 4. 模型消耗明细（完整保留按平台自动切换的 15 张二次元立绘背景 + 一键开关） -->
           <section class="agy-card relative overflow-hidden p-3.5 sm:p-4">
             <div v-if="activeMascotBg && !mascotImgError" class="agy-mascot-layer" aria-hidden="true">
               <img
@@ -2184,20 +2315,20 @@ onBeforeUnmount(() => {
 
             <div class="relative z-10">
             <div class="flex items-center justify-between gap-2 mb-2.5">
-              <div class="flex items-center gap-1.5">
-                <span class="text-sm font-medium text-main">模型消耗</span>
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-semibold tracking-tight text-main">模型消耗</span>
                 <button
                   @click="showMascotBg = !showMascotBg"
                   :title="showMascotBg ? '关闭二创主题背景' : '开启二创主题背景'"
                   :class="[
-                    'px-1.5 py-0.5 rounded-lg text-[10px] transition',
-                    showMascotBg ? 'bg-[#689f4e]/15 text-[#2d9d6a] font-medium' : 'agy-seg text-muted',
+                    'h-6 px-2 rounded-full text-[10px] transition active:scale-95',
+                    showMascotBg ? 'agy-seg text-main font-medium' : 'agy-seg text-muted',
                   ]"
                 >
                   🎨 {{ showMascotBg ? (activeMascotBg?.label || '主题') : '关' }}
                 </button>
               </div>
-              <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-[11px] shrink-0 lg-slider-track">
+              <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-[10px] sm:text-[11px] shrink-0 lg-slider-track">
                 <span
                   class="lg-slider-thumb"
                   :style="{
@@ -2209,7 +2340,7 @@ onBeforeUnmount(() => {
                   @click="modelMetric = 'tokens'"
                   :class="[
                     'relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap',
-                    modelMetric === 'tokens' ? 'text-white font-semibold' : 'text-sub hover:text-main',
+                    modelMetric === 'tokens' ? 'lg-seg-active' : 'text-sub hover:text-main',
                   ]"
                 >
                   Tokens
@@ -2218,7 +2349,7 @@ onBeforeUnmount(() => {
                   @click="modelMetric = 'usd'"
                   :class="[
                     'relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap',
-                    modelMetric === 'usd' ? 'text-white font-semibold' : 'text-sub hover:text-main',
+                    modelMetric === 'usd' ? 'lg-seg-active' : 'text-sub hover:text-main',
                   ]"
                 >
                   美金
@@ -2238,10 +2369,10 @@ onBeforeUnmount(() => {
                 :key="pf.key"
                 @click="providerFilter = pf.key as any"
                 :class="[
-                  'px-2.5 py-1 rounded-full border transition whitespace-nowrap shrink-0',
+                  'h-[26px] px-2.5 rounded-full transition whitespace-nowrap shrink-0 active:scale-95',
                   providerFilter === pf.key
-                    ? 'bg-emerald-500/15 text-[#2d9d6a] border-[#2d9d6a]/40 font-medium'
-                    : 'agy-seg text-sub hover:text-main border-transparent',
+                    ? 'lg-pill-active'
+                    : 'agy-seg text-sub hover:text-main',
                 ]"
               >
                 {{ pf.label }}
@@ -2249,7 +2380,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- 总占比分段彩条 -->
-            <div class="h-1.5 w-full rounded-full agy-track overflow-hidden flex gap-[2px] mb-3.5">
+            <div class="h-1.5 w-full rounded-full agy-track overflow-hidden flex gap-[2px] mb-3">
               <div
                 v-for="m in filteredModels"
                 :key="m.model_id"
@@ -2266,30 +2397,30 @@ onBeforeUnmount(() => {
               <button
                 v-if="platform === 'gemini' || platform === 'ai_studio'"
                 @click="openManualModal(platform)"
-                class="block mx-auto mt-2.5 px-3.5 py-1.5 rounded-full agy-subcard text-[#2d9d6a] font-medium active:scale-95 transition"
+                class="block mx-auto mt-2.5 h-7 px-3.5 rounded-full agy-btn-primary text-xs"
               >
                 + 记入第一条记录
               </button>
             </div>
 
-            <div v-else class="flex flex-col gap-2.5">
+            <div v-else class="flex flex-col gap-2">
               <div v-for="m in filteredModels" :key="m.model_id" class="agy-subcard p-3">
-                <div class="flex items-center justify-between gap-2 mb-2">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
                   <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: m.color }" />
-                    <span class="text-xs sm:text-sm font-medium text-main truncate">{{ m.display_name }}</span>
+                    <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: m.color }" />
+                    <span class="text-xs sm:text-[13px] font-medium text-main truncate">{{ m.display_name }}</span>
                   </div>
-                  <div class="flex items-center gap-2 shrink-0 tabular-nums">
-                    <span class="text-xs sm:text-sm font-semibold text-main">
+                  <div class="flex items-center gap-1.5 shrink-0 tabular-nums">
+                    <span class="text-xs sm:text-[13px] font-semibold text-main">
                       {{ modelMetric === 'tokens' ? formatTokens(m.total_tokens, unit) : fmtUsd(m.cost_usd) }}
                     </span>
-                    <span class="px-1.5 py-0.5 rounded agy-seg text-[10px] text-sub">
+                    <span class="text-[11px] text-muted">
                       {{ (modelMetric === 'tokens' ? m.token_share_pct : m.cost_share_pct).toFixed(1) }}%
                     </span>
                   </div>
                 </div>
 
-                <div class="h-1 w-full rounded-full agy-track overflow-hidden mb-2">
+                <div class="h-1 w-full rounded-full agy-track overflow-hidden mb-1.5">
                   <div
                     class="h-full rounded-full"
                     :style="{
@@ -2319,8 +2450,8 @@ onBeforeUnmount(() => {
           <section class="agy-card p-3.5 sm:p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div class="flex items-baseline gap-2 min-w-0">
-                <span class="text-sm font-medium text-main">
-                  {{ heatmapView === 'heatmap' ? '按周热力' : '每日用量' }}
+                <span class="text-sm font-semibold tracking-tight text-main">
+                  {{ heatmapView === 'heatmap' ? '活动热力图' : '每日用量' }}
                 </span>
                 <span v-if="heatmapView === 'heatmap'" class="text-[11px] text-muted">
                   起自 {{ heatmapStartShort }} · 第 {{ data.heatmap.current_week }} 周
@@ -2336,7 +2467,7 @@ onBeforeUnmount(() => {
                   <span v-for="lv in [0, 1, 2, 3, 4]" :key="lv" :class="['w-2.5 h-2.5 rounded-[3px] border', heatCellClass(lv)]" />
                   <span>多</span>
                 </div>
-                <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-[11px] lg-slider-track">
+                <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-[10px] sm:text-[11px] lg-slider-track">
                   <span
                     class="lg-slider-thumb"
                     :style="{
@@ -2348,16 +2479,16 @@ onBeforeUnmount(() => {
                     @click="heatmapView = 'heatmap'"
                     :class="[
                       'relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap',
-                      heatmapView === 'heatmap' ? 'text-white font-semibold' : 'text-sub hover:text-main',
+                      heatmapView === 'heatmap' ? 'lg-seg-active' : 'text-sub hover:text-main',
                     ]"
                   >
-                    热力图
+                    按周热力
                   </button>
                   <button
                     @click="heatmapView = 'daily'"
                     :class="[
                       'relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap',
-                      heatmapView === 'daily' ? 'text-white font-semibold' : 'text-sub hover:text-main',
+                      heatmapView === 'daily' ? 'lg-seg-active' : 'text-sub hover:text-main',
                     ]"
                   >
                     每日用量
@@ -2381,9 +2512,9 @@ onBeforeUnmount(() => {
                     @click="openDayDetail(day)"
                     :title="`${day.date} · ${formatTokens(day.total_tokens, unit)} (${fmtUsd(day.cost_usd)})`"
                     :class="[
-                      'w-6 h-6 rounded-[5px] border transition-transform hover:scale-110',
+                      'w-6 h-6 rounded-[6px] border transition-transform hover:scale-110',
                       heatCellClass(day.level),
-                      selectedDay?.date === day.date && 'ring-2 ring-[#9ec67b]',
+                      selectedDay?.date === day.date && 'agy-ring-active',
                     ]"
                   />
                 </div>
@@ -2402,7 +2533,7 @@ onBeforeUnmount(() => {
                   @click="openDayDetail(day)"
                   :class="[
                     'w-full text-left agy-subcard px-2.5 py-2 transition',
-                    selectedDay?.date === day.date ? 'ring-2 ring-[#689f4e]/60' : 'hover:border-[#689f4e]/30',
+                    selectedDay?.date === day.date && 'agy-ring-active',
                   ]"
                 >
                   <div class="flex items-center justify-between gap-2 text-xs mb-1 tabular-nums">
@@ -2411,7 +2542,7 @@ onBeforeUnmount(() => {
                       <span class="text-[10px] text-muted">{{ formatWeekdayShort(day.date) }}</span>
                       <span
                         v-if="day.date === todayYmd"
-                        class="px-1.5 py-0.2 rounded-full bg-[#689f4e]/18 text-[#689f4e] text-[9px] font-semibold"
+                        class="px-1.5 py-0.5 rounded-full agy-badge-jade text-[9px] font-semibold"
                       >
                         今日
                       </span>
@@ -2425,7 +2556,7 @@ onBeforeUnmount(() => {
                       </span>
                     </div>
                   </div>
-                  <div class="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                  <div class="h-1.5 w-full rounded-full agy-track overflow-hidden">
                     <div
                       class="h-full rounded-full transition-all duration-300"
                       :style="{
@@ -2433,7 +2564,7 @@ onBeforeUnmount(() => {
                           dailyUsageStats.maxVal > 0 && (modelMetric === 'usd' ? day.cost_usd : day.total_tokens) > 0
                             ? `${Math.max(4, Math.round(((modelMetric === 'usd' ? day.cost_usd : day.total_tokens) / dailyUsageStats.maxVal) * 100))}%`
                             : '0%',
-                        background: 'linear-gradient(90deg, #689f4e, #38b28b)',
+                        background: 'linear-gradient(90deg, #0f8f6d, #34d399)',
                       }"
                     />
                   </div>
@@ -2443,26 +2574,27 @@ onBeforeUnmount(() => {
                 <span>点击任意日期查看模型明细</span>
                 <button
                   @click="dailyShowEmpty = !dailyShowEmpty"
-                  class="text-[#689f4e] hover:underline"
+                  class="agy-link"
                 >
                   {{ dailyShowEmpty ? '仅看有记录日期' : '显示近30天全部日期' }}
                 </button>
               </div>
             </div>
 
-            <div v-if="selectedDay" class="mt-3 pt-3 border-t border-white/[0.06]">
+            <div v-if="selectedDay" class="mt-3 agy-subcard p-3">
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs mb-1.5">
                 <div class="flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-[#10a37f]" />
                   <span class="font-medium text-main tabular-nums">{{ selectedDay.date }}</span>
                   <span class="text-[10px] text-muted">{{ formatWeekdayShort(selectedDay.date) }}</span>
                 </div>
                 <div class="flex items-center gap-2">
-                  <span class="text-[#2d9d6a] tabular-nums">
+                  <span class="text-main font-medium tabular-nums">
                     {{ formatTokens(selectedDay.total_tokens, unit) }} · {{ fmtUsd(selectedDay.cost_usd) }}
                   </span>
                   <button
                     @click="jumpToDayDashboard(selectedDay.date)"
-                    class="px-2 py-0.5 rounded-lg bg-[#689f4e]/15 text-[#689f4e] hover:bg-[#689f4e]/25 text-[10px] font-medium transition"
+                    class="agy-link text-[11px]"
                     title="把整个看板切换到这一天"
                   >
                     看当日看板 →
@@ -2475,7 +2607,7 @@ onBeforeUnmount(() => {
                   <span>{{ formatTokens(m.input_tokens + m.cache_read_tokens + m.output_tokens, unit) }} ({{ fmtUsd(Number(m.cost_usd || 0)) }})</span>
                 </div>
               </div>
-              <div v-else class="text-[11px] text-[#6d7b85]">当日无模型调用记录</div>
+              <div v-else class="text-[11px] text-muted">当日无模型调用记录</div>
             </div>
           </section>
 
@@ -2483,11 +2615,11 @@ onBeforeUnmount(() => {
           <section class="agy-card p-3.5 sm:p-4">
             <div class="flex items-center justify-between mb-3">
               <div class="flex items-center gap-2">
-                <span class="text-sm font-medium text-main">家庭组成员</span>
+                <span class="text-sm font-semibold tracking-tight text-main">家庭组成员分布</span>
                 <span class="text-[11px] text-muted">{{ data.member_count }} 人</span>
               </div>
-              <button v-if="data.is_admin" @click="showFamily = true" class="text-xs text-[#689f4e] font-medium hover:underline">
-                管理 / 绑定设备
+              <button v-if="data.is_admin" @click="showFamily = true" class="h-6 px-2.5 rounded-full agy-seg text-[11px] text-sub hover:text-main transition">
+                管理成员 / 设备
               </button>
             </div>
 
@@ -2502,24 +2634,24 @@ onBeforeUnmount(() => {
                 @click="selectedMember = selectedMember === m.id ? 'all' : m.id"
                 :class="[
                   'agy-subcard p-3 cursor-pointer transition',
-                  selectedMember === m.id ? 'ring-2 ring-[#689f4e]/60' : '',
+                  selectedMember === m.id && 'agy-ring-active',
                 ]"
               >
                 <div class="flex items-center justify-between text-xs mb-1.5">
                   <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: m.color }" />
+                    <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: m.color }" />
                     <span class="font-medium text-main truncate">{{ m.name }}</span>
-                    <span :class="['px-1.5 py-0.2 rounded-full text-[9px] font-bold uppercase', tierBadgeClass(m.plan_tier)]">
+                    <span :class="['px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase', tierBadgeClass(m.plan_tier)]">
                       {{ m.plan_tier }}
                     </span>
                     <span
                       class="text-[10px] px-1.5 py-0.5 rounded-full shrink-0"
-                      :class="isOnline(m.last_seen_at_ms) ? 'bg-emerald-500/15 text-[#2d9d6a]' : 'agy-seg text-muted'"
+                      :class="isOnline(m.last_seen_at_ms) ? 'agy-badge-jade' : 'agy-seg text-muted'"
                     >
                       {{ isOnline(m.last_seen_at_ms) ? '在线' : '离线' }}
                     </span>
                   </div>
-                  <div class="tabular-nums text-main font-medium shrink-0">
+                  <div class="tabular-nums text-main font-semibold shrink-0">
                     {{ formatTokens(m.total_tokens, unit) }}
                     <span class="text-muted font-normal ml-1">({{ fmtUsd(m.cost_usd) }})</span>
                   </div>
@@ -2556,29 +2688,45 @@ onBeforeUnmount(() => {
           </section>
         </div>
       </div>
+
+      <!-- 极简底部状态条（手机端一眼查看更新时间，点击可快速刷新） -->
+      <footer
+        v-if="data"
+        class="mt-5 flex items-center justify-center gap-2 text-[11px] text-muted tabular-nums"
+      >
+        <span>LumiAI</span>
+        <span class="opacity-40">·</span>
+        <button
+          @click="fetchDashboard"
+          class="hover:text-main transition cursor-pointer"
+          title="点击刷新最新数据"
+        >
+          {{ loading ? '正在同步最新数据...' : `更新于 ${formattedUpdateTime}` }}
+        </button>
+      </footer>
     </div>
 
     <!-- 弹窗 1：额度校准 -->
     <Transition name="lg-modal">
-      <div v-if="showCalibrate" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
+      <div v-if="showCalibrate" @click.self="showCalibrate = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
       <div class="agy-modal w-full max-w-sm p-5">
         <div class="flex items-center justify-between mb-4">
-          <h2 class="text-base font-semibold text-main">校准本周剩余额度</h2>
-          <button @click="showCalibrate = false" class="text-sub hover:text-main">✕</button>
+          <h2 class="text-base font-semibold tracking-tight text-main">校准本周剩余额度</h2>
+          <button @click="showCalibrate = false" class="h-7 w-7 lg-icon-bare text-xs">✕</button>
         </div>
         <div class="space-y-3 text-xs">
           <div>
             <label class="block text-sub mb-1">额度池</label>
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-2 gap-1.5 rounded-full agy-seg p-1">
               <button
                 @click="openCalibrate('gemini')"
-                :class="['py-1.5 rounded-xl border transition', calPool === 'gemini' ? 'bg-[#689f4e] text-white font-semibold border-transparent' : 'agy-seg border-white/10 text-sub']"
+                :class="['h-7 rounded-full transition', calPool === 'gemini' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
               >
                 Gemini
               </button>
               <button
                 @click="openCalibrate('claude')"
-                :class="['py-1.5 rounded-xl border transition', calPool === 'claude' ? 'bg-[#689f4e] text-white font-semibold border-transparent' : 'agy-seg border-white/10 text-sub']"
+                :class="['h-7 rounded-full transition', calPool === 'claude' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
               >
                 Claude
               </button>
@@ -2586,22 +2734,22 @@ onBeforeUnmount(() => {
           </div>
           <div>
             <label class="block text-sub mb-1">当前官方剩余百分比 (%)</label>
-            <input v-model.number="calRemaining" type="number" min="0" max="100" step="0.1" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main" />
+            <input v-model.number="calRemaining" type="number" min="0" max="100" step="0.1" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main tabular-nums" />
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label class="block text-sub mb-1">周预算折算 ($)</label>
-              <input v-model.number="calBudget" type="number" min="10" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main" />
+              <input v-model.number="calBudget" type="number" min="10" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main tabular-nums" />
             </div>
             <div>
               <label class="block text-sub mb-1">距离重置 (小时)</label>
-              <input v-model.number="calResetHours" type="number" min="0" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main" />
+              <input v-model.number="calResetHours" type="number" min="0" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main tabular-nums" />
             </div>
           </div>
           <button
             @click="submitCalibrate"
             :disabled="calSaving"
-            class="w-full py-2 rounded-xl bg-[#689f4e] text-white font-semibold text-sm hover:opacity-90 disabled:opacity-50"
+            class="w-full py-2.5 rounded-full agy-btn-primary text-sm disabled:opacity-50"
           >
             {{ calSaving ? '保存中...' : '保存校准' }}
           </button>
@@ -2612,29 +2760,32 @@ onBeforeUnmount(() => {
 
     <!-- 弹窗 2：共享组 / API 余额池 / 阈值预警 三合一管理中心 -->
     <Transition name="lg-modal">
-      <div v-if="showFamily" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
-      <div class="agy-modal w-full max-w-md p-5 max-h-[88vh] overflow-y-auto">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-base font-semibold text-main">共享组与云端同步中心</h2>
-          <button @click="showFamily = false" class="text-sub hover:text-main">✕</button>
+      <div v-if="showFamily" @click.self="showFamily = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
+      <div class="agy-modal w-full max-w-[480px] p-5 max-h-[88vh] overflow-y-auto">
+        <div class="flex items-start justify-between gap-2 mb-3.5">
+          <div>
+            <h2 class="text-base font-semibold tracking-tight text-main">共享组与云端同步中心</h2>
+            <p class="text-[11px] text-muted mt-0.5">多设备云端同步 · 自动余额托管 · 阈值预警</p>
+          </div>
+          <button @click="showFamily = false" class="h-7 w-7 lg-icon-bare text-xs shrink-0">✕</button>
         </div>
 
-        <div class="grid grid-cols-3 gap-1 rounded-xl agy-seg p-1 mb-4 text-xs">
+        <div class="grid grid-cols-3 gap-1 rounded-full agy-seg p-1 mb-4 text-xs">
           <button
             @click="familyTab = 'members'"
-            :class="['py-1.5 rounded-lg transition', familyTab === 'members' ? 'bg-[#689f4e] text-white font-semibold' : 'text-sub']"
+            :class="['h-7 rounded-full transition', familyTab === 'members' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
           >
             成员与设备
           </button>
           <button
             @click="familyTab = 'connectors'"
-            :class="['py-1.5 rounded-lg transition', familyTab === 'connectors' ? 'bg-[#689f4e] text-white font-semibold' : 'text-sub']"
+            :class="['h-7 rounded-full transition', familyTab === 'connectors' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
           >
             API 余额池
           </button>
           <button
             @click="openFamilyCenter('alerts')"
-            :class="['py-1.5 rounded-lg transition', familyTab === 'alerts' ? 'bg-[#689f4e] text-white font-semibold' : 'text-sub']"
+            :class="['h-7 rounded-full transition', familyTab === 'alerts' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
           >
             阈值预警
           </button>
@@ -2646,35 +2797,35 @@ onBeforeUnmount(() => {
             <input
               v-model="newMemberName"
               placeholder="输入新成员昵称（如：爸爸 / 室友 / 队友）"
-              class="flex-1 rounded-lg agy-input border border-white/10 px-3 py-2 text-xs text-main"
+              class="flex-1 rounded-xl agy-input px-3 py-2 text-xs text-main"
               @keyup.enter="addMember"
             />
             <button
               @click="addMember"
               :disabled="familySaving || !newMemberName.trim()"
-              class="px-3.5 py-2 rounded-lg bg-[#689f4e] text-white font-semibold text-xs disabled:opacity-50"
+              class="px-3.5 py-2 rounded-xl agy-btn-primary text-xs disabled:opacity-50"
             >
               新增成员
             </button>
           </div>
 
-          <div v-if="generatedTokenInfo" class="mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3 text-xs space-y-2">
-            <div class="font-medium text-[#2d9d6a]">
+          <div v-if="generatedTokenInfo" class="mb-4 rounded-2xl agy-badge-jade p-3 text-xs space-y-2">
+            <div class="font-medium text-jade">
               已为「{{ generatedTokenInfo.name }}」生成设备 Token（请立即复制）：
             </div>
             <div class="flex items-center gap-2">
-              <code class="flex-1 bg-black/20 px-2 py-1.5 rounded text-[11px] break-all text-main">
+              <code class="flex-1 bg-black/10 dark:bg-black/30 px-2.5 py-1.5 rounded-lg text-[11px] break-all text-main">
                 {{ generatedTokenInfo.token }}
               </code>
-              <button @click="copyText(generatedTokenInfo.token)" class="px-2 py-1 rounded bg-emerald-500/20 text-[#2d9d6a] hover:bg-emerald-500/30 shrink-0">
+              <button @click="copyText(generatedTokenInfo.token)" class="px-2.5 py-1.5 rounded-lg agy-btn-primary text-[11px] shrink-0">
                 复制
               </button>
             </div>
-            <div class="pt-1 border-t border-emerald-500/20">
-              <div class="text-[10px] text-sub mb-1">Windows 一行快速写入配置命令（发给对方粘贴到 PowerShell 运行）：</div>
+            <div class="pt-1.5 border-t border-black/10 dark:border-white/10">
+              <div class="text-[10px] text-sub mb-1.5">Windows 一行快速写入配置命令（发给对方粘贴到 PowerShell 运行）：</div>
               <button
                 @click="copyText(buildOneLineInstallCmd(generatedTokenInfo.token))"
-                class="w-full py-1.5 rounded-lg bg-emerald-500/20 text-[#2d9d6a] font-medium hover:bg-emerald-500/30 text-[11px]"
+                class="w-full py-1.5 rounded-xl agy-seg text-main font-medium hover:opacity-90 text-[11px]"
               >
                 📋 复制一行接入命令
               </button>
@@ -2684,7 +2835,7 @@ onBeforeUnmount(() => {
           <div class="space-y-2">
             <div v-for="m in data?.members || []" :key="m.id" class="agy-subcard p-2.5 flex items-center justify-between text-xs">
               <div class="flex items-center gap-2">
-                <span class="w-2.5 h-2.5 rounded-full" :style="{ backgroundColor: m.color }" />
+                <span class="w-2 h-2 rounded-full" :style="{ backgroundColor: m.color }" />
                 <div>
                   <div class="font-medium text-main">{{ m.name }}</div>
                   <div class="text-[10px] text-muted">{{ m.device_count }} 台设备 · {{ m.plan_tier.toUpperCase() }}</div>
@@ -2693,14 +2844,14 @@ onBeforeUnmount(() => {
               <div class="flex items-center gap-1.5">
                 <button
                   @click="generateExtraToken(m.id, m.name)"
-                  class="px-2 py-1 rounded agy-seg text-main hover:opacity-80 text-[11px]"
+                  class="px-2.5 py-1 rounded-full agy-seg text-main hover:opacity-80 text-[11px]"
                 >
                   新绑定码
                 </button>
                 <button
                   v-if="m.id !== 'owner'"
                   @click="disableMember(m.id)"
-                  class="px-2 py-1 rounded bg-red-500/15 text-red-400 hover:bg-red-500/25 text-[11px]"
+                  class="px-2.5 py-1 rounded-full agy-btn-danger text-[11px]"
                 >
                   停用
                 </button>
@@ -2721,52 +2872,55 @@ onBeforeUnmount(() => {
           <input
             v-model="connLabel"
             placeholder="备注名称（如：Kimi 主力号 / 中转站）"
-            class="w-full rounded-lg agy-input px-3 py-2 text-xs text-main"
+            class="w-full rounded-xl agy-input px-3 py-2 text-xs text-main"
           />
           <input
             v-model="connApiKey"
             type="password"
             placeholder="API Key（服务端存储，前端仅显示脱敏星号）"
-            class="w-full rounded-lg agy-input px-3 py-2 text-xs text-main"
+            class="w-full rounded-xl agy-input px-3 py-2 text-xs text-main"
           />
           <input
             v-if="connPlatform === 'oneapi' || connPlatform === 'zhipu'"
             v-model="connBaseUrl"
             placeholder="中转站 Base URL（如 https://api.example.com）"
-            class="w-full rounded-lg agy-input px-3 py-2 text-xs text-main"
+            class="w-full rounded-xl agy-input px-3 py-2 text-xs text-main"
           />
           <div class="flex gap-2">
             <button
               @click="addConnector"
               :disabled="connSaving || !connApiKey.trim()"
-              class="flex-1 py-2 rounded-lg bg-[#689f4e] text-white font-semibold disabled:opacity-50"
+              class="flex-1 py-2 rounded-full agy-btn-primary disabled:opacity-50"
             >
               {{ connSaving ? '验证并添加中...' : '+ 添加并立即同步' }}
             </button>
             <button
               @click="syncConnectorsNow"
               :disabled="connSyncingAll"
-              class="px-3 py-2 rounded-lg agy-seg text-main hover:opacity-80 disabled:opacity-50"
+              class="px-3.5 py-2 rounded-full agy-seg text-main hover:opacity-80 disabled:opacity-50"
             >
               {{ connSyncingAll ? '同步中...' : '全部刷新' }}
             </button>
           </div>
 
-          <div v-if="(data?.connectors || []).length > 0" class="space-y-2 pt-2 border-t border-white/10">
+          <div v-if="(data?.connectors || []).length > 0" class="space-y-2 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08]">
+            <div class="text-[11px] text-muted">已托管连接器 ({{ data?.connectors.length }})</div>
             <div v-for="c in data?.connectors" :key="c.id" class="agy-subcard p-2.5 flex items-center justify-between gap-2">
               <div class="min-w-0">
-                <div class="font-medium text-main truncate">
-                  {{ c.label }} <span class="text-[10px] text-muted">({{ c.platform }})</span>
+                <div class="flex items-center gap-1.5 font-medium text-main truncate">
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="c.last_error ? 'bg-[#e5484d]' : 'bg-[#10a37f]'" />
+                  <span class="truncate">{{ c.label }}</span>
+                  <span class="text-[10px] text-muted font-normal">({{ c.platform }})</span>
                 </div>
-                <div class="text-[10px] text-sub">
+                <div class="text-[10px] text-sub mt-0.5 tabular-nums pl-3">
                   {{ c.api_key_masked }} · 余额:
                   <b class="text-main">
                     {{ c.last_balance != null ? `${c.last_currency === 'USD' ? '$' : '¥'}${c.last_balance.toFixed(2)}` : '--' }}
                   </b>
                 </div>
-                <div v-if="c.last_error" class="text-[10px] text-red-400 truncate">{{ c.last_error }}</div>
+                <div v-if="c.last_error" class="text-[10px] text-[#dc3f45] dark:text-[#f87171] truncate pl-3">{{ c.last_error }}</div>
               </div>
-              <button @click="removeConnector(c.id)" class="px-2 py-1 rounded bg-red-500/15 text-red-400 text-[10px] shrink-0">
+              <button @click="removeConnector(c.id)" class="px-2.5 py-1 rounded-full agy-btn-danger text-[10px] shrink-0">
                 删除
               </button>
             </div>
@@ -2777,7 +2931,7 @@ onBeforeUnmount(() => {
         <div v-if="familyTab === 'alerts'" class="space-y-3 text-xs">
           <label class="flex items-center justify-between agy-subcard p-2.5 cursor-pointer">
             <span class="font-medium text-main">开启定时阈值预警（6 小时防骚扰冷却）</span>
-            <input v-model="alertCfg.enabled" type="checkbox" class="rounded" />
+            <input v-model="alertCfg.enabled" type="checkbox" class="rounded accent-[#18191c] dark:accent-[#f4f4f6]" />
           </label>
           <div>
             <label class="block text-sub mb-1">推送通道</label>
@@ -2808,7 +2962,7 @@ onBeforeUnmount(() => {
                         ? 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
                         : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
               "
-              class="w-full rounded-lg agy-input px-3 py-2 text-xs text-main"
+              class="w-full rounded-xl agy-input px-3 py-2 text-xs text-main"
             />
           </div>
           <div v-if="alertCfg.webhook_type === 'telegram' || alertCfg.webhook_type === 'qmsg'">
@@ -2818,29 +2972,29 @@ onBeforeUnmount(() => {
             <input
               v-model="alertCfg.telegram_chat_id"
               :placeholder="alertCfg.webhook_type === 'qmsg' ? '留空发给默认绑定 QQ' : '例如 123456789'"
-              class="w-full rounded-lg agy-input px-3 py-2 text-xs text-main"
+              class="w-full rounded-xl agy-input px-3 py-2 text-xs text-main"
             />
           </div>
           <div class="grid grid-cols-3 gap-2">
             <div>
               <label class="block text-sub mb-1">低余额 (¥)</label>
-              <input v-model.number="alertCfg.low_balance_cny" type="number" min="0" class="w-full rounded-lg agy-input px-2 py-1.5 text-xs text-main" />
+              <input v-model.number="alertCfg.low_balance_cny" type="number" min="0" class="w-full rounded-xl agy-input px-2.5 py-1.5 text-xs text-main tabular-nums" />
             </div>
             <div>
               <label class="block text-sub mb-1">日花费 ($)</label>
-              <input v-model.number="alertCfg.daily_cost_usd" type="number" min="0" class="w-full rounded-lg agy-input px-2 py-1.5 text-xs text-main" />
+              <input v-model.number="alertCfg.daily_cost_usd" type="number" min="0" class="w-full rounded-xl agy-input px-2.5 py-1.5 text-xs text-main tabular-nums" />
             </div>
             <div>
               <label class="block text-sub mb-1">周配额 (%)</label>
-              <input v-model.number="alertCfg.quota_low_pct" type="number" min="0" max="100" class="w-full rounded-lg agy-input px-2 py-1.5 text-xs text-main" />
+              <input v-model.number="alertCfg.quota_low_pct" type="number" min="0" max="100" class="w-full rounded-xl agy-input px-2.5 py-1.5 text-xs text-main tabular-nums" />
             </div>
           </div>
-          <div v-if="alertMsg" class="rounded-lg agy-seg px-3 py-2 text-[11px] text-[#2d9d6a]">{{ alertMsg }}</div>
+          <div v-if="alertMsg" class="rounded-xl agy-badge-jade px-3 py-2 text-[11px]">{{ alertMsg }}</div>
           <div class="flex gap-2">
-            <button @click="saveAlertConfig" :disabled="alertSaving" class="flex-1 py-2 rounded-lg bg-[#689f4e] text-white font-semibold">
+            <button @click="saveAlertConfig" :disabled="alertSaving" class="flex-1 py-2 rounded-full agy-btn-primary disabled:opacity-50">
               {{ alertSaving ? '保存中...' : '保存预警设置' }}
             </button>
-            <button @click="testAlertWebhook" :disabled="alertTesting" class="px-3 py-2 rounded-lg agy-seg text-main">
+            <button @click="testAlertWebhook" :disabled="alertTesting" class="px-3.5 py-2 rounded-full agy-seg text-main hover:opacity-80 disabled:opacity-50">
               {{ alertTesting ? '发送中...' : '发测试消息' }}
             </button>
           </div>
@@ -2851,11 +3005,11 @@ onBeforeUnmount(() => {
 
     <!-- 弹窗 3：快捷记录平台用量 -->
     <Transition name="lg-modal">
-      <div v-if="showManualModal" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
+      <div v-if="showManualModal" @click.self="showManualModal = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
       <div class="agy-modal w-full max-w-sm p-5">
         <div class="flex items-center justify-between mb-4">
-          <h2 class="text-base font-semibold text-main">记录平台用量</h2>
-          <button @click="showManualModal = false" class="text-sub hover:text-main">✕</button>
+          <h2 class="text-base font-semibold tracking-tight text-main">记录平台用量</h2>
+          <button @click="showManualModal = false" class="h-7 w-7 lg-icon-bare text-xs">✕</button>
         </div>
         <div class="space-y-3 text-xs">
           <div>
@@ -2869,13 +3023,13 @@ onBeforeUnmount(() => {
                 v-if="data?.is_admin"
                 type="button"
                 @click="showAddModelFor = showAddModelFor === 'manual' ? null : 'manual'"
-                class="text-[11px] text-[#689f4e] font-medium hover:underline"
+                class="text-[11px] agy-link"
               >
                 {{ showAddModelFor === 'manual' ? '收起' : '+ 新模型' }}
               </button>
             </div>
             <GlassSelect v-model="manualModelId" :options="manualModelOptions" />
-            <div v-if="showAddModelFor === 'manual'" class="mt-2 p-2.5 rounded-xl agy-subcard space-y-2">
+            <div v-if="showAddModelFor === 'manual'" class="mt-2 p-2.5 rounded-2xl agy-subcard space-y-2">
               <input
                 v-model="newModelName"
                 placeholder="输入厂家新模型名（如 DeepSeek V4.1）"
@@ -2889,7 +3043,7 @@ onBeforeUnmount(() => {
                 type="button"
                 @click="submitNewCustomModel('manual')"
                 :disabled="newModelSaving || !newModelName.trim()"
-                class="w-full py-1.5 rounded-xl bg-[#689f4e] text-white font-semibold text-xs disabled:opacity-50"
+                class="w-full py-1.5 rounded-full agy-btn-primary text-xs disabled:opacity-50"
               >
                 {{ newModelSaving ? '保存中...' : '添加到云端模型库并选中' }}
               </button>
@@ -2898,25 +3052,25 @@ onBeforeUnmount(() => {
           <div class="grid grid-cols-3 gap-2">
             <div>
               <label class="block text-sub mb-1">输入 Tokens</label>
-              <input v-model.number="manualInputTokens" type="number" min="0" class="w-full rounded-xl agy-input px-2.5 py-2 text-xs text-main" />
+              <input v-model.number="manualInputTokens" type="number" min="0" class="w-full rounded-xl agy-input px-2.5 py-2 text-xs text-main tabular-nums" />
             </div>
             <div>
               <label class="block text-sub mb-1">缓存 Tokens</label>
-              <input v-model.number="manualCacheTokens" type="number" min="0" class="w-full rounded-xl agy-input px-2.5 py-2 text-xs text-main" />
+              <input v-model.number="manualCacheTokens" type="number" min="0" class="w-full rounded-xl agy-input px-2.5 py-2 text-xs text-main tabular-nums" />
             </div>
             <div>
               <label class="block text-sub mb-1">输出 Tokens</label>
-              <input v-model.number="manualOutputTokens" type="number" min="0" class="w-full rounded-xl agy-input px-2.5 py-2 text-xs text-main" />
+              <input v-model.number="manualOutputTokens" type="number" min="0" class="w-full rounded-xl agy-input px-2.5 py-2 text-xs text-main tabular-nums" />
             </div>
           </div>
           <div>
             <label class="block text-sub mb-1">自定义花费 ($，留空则按单价自动算)</label>
-            <input v-model="manualCostUsd" type="number" min="0" step="0.01" placeholder="留空自动计算" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main" />
+            <input v-model="manualCostUsd" type="number" min="0" step="0.01" placeholder="留空自动计算" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main tabular-nums" />
           </div>
           <button
             @click="submitManualUsage"
             :disabled="manualSaving"
-            class="w-full py-2 rounded-xl bg-[#689f4e] text-white font-semibold text-sm hover:opacity-90 disabled:opacity-50"
+            class="w-full py-2.5 rounded-full agy-btn-primary text-sm disabled:opacity-50"
           >
             {{ manualSaving ? '保存中...' : '保存记录' }}
           </button>
@@ -2927,23 +3081,23 @@ onBeforeUnmount(() => {
 
     <!-- 弹窗 5：一键导入（文件导入 + API Key 自动同步二合一） -->
     <Transition name="lg-modal">
-      <div v-if="showImportModal" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
+      <div v-if="showImportModal" @click.self="showImportModal = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
       <div class="agy-modal w-full max-w-md p-5 max-h-[88vh] overflow-y-auto">
         <div class="flex items-center justify-between mb-3">
-          <h2 class="text-base font-semibold text-main">一键导入 / API 接入</h2>
-          <button @click="showImportModal = false" class="text-sub hover:text-main">✕</button>
+          <h2 class="text-base font-semibold tracking-tight text-main">一键导入 / API 接入</h2>
+          <button @click="showImportModal = false" class="h-7 w-7 lg-icon-bare text-xs">✕</button>
         </div>
 
-        <div class="grid grid-cols-2 gap-1 rounded-xl agy-seg p-1 mb-3.5 text-xs">
+        <div class="grid grid-cols-2 gap-1 rounded-full agy-seg p-1 mb-3.5 text-xs">
           <button
             @click="importModalTab = 'file'"
-            :class="['py-1.5 rounded-lg transition', importModalTab === 'file' ? 'bg-[#689f4e] text-white font-semibold' : 'text-sub']"
+            :class="['h-7 rounded-full transition', importModalTab === 'file' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
           >
             📁 文件导入
           </button>
           <button
             @click="importModalTab = 'api'"
-            :class="['py-1.5 rounded-lg transition', importModalTab === 'api' ? 'bg-[#689f4e] text-white font-semibold' : 'text-sub']"
+            :class="['h-7 rounded-full transition', importModalTab === 'api' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
           >
             🔑 API Key 自动同步
           </button>
@@ -2963,7 +3117,7 @@ onBeforeUnmount(() => {
                   v-if="data?.is_admin"
                   type="button"
                   @click="showAddModelFor = showAddModelFor === 'import' ? null : 'import'"
-                  class="text-[11px] text-[#689f4e] font-medium hover:underline"
+                  class="text-[11px] agy-link"
                 >
                   {{ showAddModelFor === 'import' ? '收起' : '+ 新模型' }}
                 </button>
@@ -2972,7 +3126,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="showAddModelFor === 'import'" class="p-2.5 rounded-xl agy-subcard space-y-2">
+          <div v-if="showAddModelFor === 'import'" class="p-2.5 rounded-2xl agy-subcard space-y-2">
             <div class="text-[11px] text-sub">为当前平台添加厂家新模型（实时同步到云端，全设备生效）：</div>
             <input
               v-model="newModelName"
@@ -2987,7 +3141,7 @@ onBeforeUnmount(() => {
               type="button"
               @click="submitNewCustomModel('import')"
               :disabled="newModelSaving || !newModelName.trim()"
-              class="w-full py-1.5 rounded-xl bg-[#689f4e] text-white font-semibold text-xs disabled:opacity-50"
+              class="w-full py-1.5 rounded-full agy-btn-primary text-xs disabled:opacity-50"
             >
               {{ newModelSaving ? '同步中...' : '添加到云端模型库并选中' }}
             </button>
@@ -2998,15 +3152,15 @@ onBeforeUnmount(() => {
             @dragleave.prevent="isDraggingImport = false"
             @drop.prevent="handleImportDrop"
             :class="[
-              'block rounded-xl border border-dashed agy-input p-4 text-center cursor-pointer transition',
-              isDraggingImport ? 'border-[#689f4e] bg-emerald-500/10' : 'border-white/20 hover:border-[#9ec67b]/60',
+              'block rounded-2xl border border-dashed agy-input p-4 text-center cursor-pointer transition',
+              isDraggingImport && 'agy-ring-active',
             ]"
           >
             <input type="file" class="hidden" @change="handleImportFile" />
             <div class="text-sm font-medium text-main mb-1">
               {{ importFileName || '拖放或点击选择任意导出包（.zip / .json / .html / .csv）' }}
             </div>
-            <div v-if="importDetectedNote" class="inline-block mb-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-[#2d9d6a] text-[10px] font-medium">
+            <div v-if="importDetectedNote" class="inline-block mb-1 px-2.5 py-0.5 rounded-full agy-badge-jade text-[10px] font-medium">
               ✨ {{ importDetectedNote }}
             </div>
             <div class="text-[11px] text-muted">
@@ -3014,14 +3168,14 @@ onBeforeUnmount(() => {
             </div>
           </label>
 
-          <div v-if="importStatusMsg" class="rounded-lg agy-seg px-3 py-2 text-[11px] text-[#2d9d6a]">
+          <div v-if="importStatusMsg" class="rounded-xl agy-badge-jade px-3 py-2 text-[11px]">
             {{ importStatusMsg }}
           </div>
 
           <button
             @click="submitBatchImport"
             :disabled="importLoading || importParsedEvents.length === 0"
-            class="w-full py-2 rounded-lg bg-[#689f4e] text-white font-semibold text-sm hover:opacity-90 disabled:opacity-40"
+            class="w-full py-2.5 rounded-full agy-btn-primary text-sm disabled:opacity-40"
           >
             {{ importLoading ? '导入中...' : `确认导入 (${importParsedEvents.length} 条)` }}
           </button>
@@ -3049,24 +3203,24 @@ onBeforeUnmount(() => {
           <input
             v-model="connLabel"
             placeholder="备注名称（如：Kimi 主力号 / 中转站）"
-            class="w-full rounded-lg agy-input px-3 py-2 text-xs text-main"
+            class="w-full rounded-xl agy-input px-3 py-2 text-xs text-main"
           />
           <input
             v-model="connApiKey"
             type="password"
             placeholder="在此粘贴 API Key（服务端加密存储，前端仅显示脱敏星号）"
-            class="w-full rounded-lg agy-input px-3 py-2 text-xs text-main"
+            class="w-full rounded-xl agy-input px-3 py-2 text-xs text-main"
           />
           <input
             v-if="connPlatform === 'oneapi' || connPlatform === 'zhipu'"
             v-model="connBaseUrl"
             placeholder="中转站 Base URL（如 https://api.example.com）"
-            class="w-full rounded-lg agy-input px-3 py-2 text-xs text-main"
+            class="w-full rounded-xl agy-input px-3 py-2 text-xs text-main"
           />
           <button
             @click="addConnector"
             :disabled="connSaving || !connApiKey.trim()"
-            class="w-full py-2 rounded-lg bg-[#689f4e] text-white font-semibold text-sm hover:opacity-90 disabled:opacity-50"
+            class="w-full py-2.5 rounded-full agy-btn-primary text-sm disabled:opacity-50"
           >
             {{ connSaving ? '验证并同步中...' : '保存 API Key 并立即同步' }}
           </button>
@@ -3080,11 +3234,11 @@ onBeforeUnmount(() => {
 
     <!-- 弹窗 6：套餐档位识别与设置（Free / Pro / Ultra） -->
     <Transition name="lg-modal">
-      <div v-if="showTierModal" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
+      <div v-if="showTierModal" @click.self="showTierModal = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
       <div class="agy-modal w-full max-w-sm p-5">
         <div class="flex items-center justify-between mb-3.5">
-          <h2 class="text-base font-semibold text-main">套餐档位设置</h2>
-          <button @click="showTierModal = false" class="text-sub hover:text-main">✕</button>
+          <h2 class="text-base font-semibold tracking-tight text-main">套餐档位设置</h2>
+          <button @click="showTierModal = false" class="h-7 w-7 lg-icon-bare text-xs">✕</button>
         </div>
         <div class="space-y-3 text-xs">
           <div class="grid grid-cols-4 gap-1.5">
@@ -3098,15 +3252,15 @@ onBeforeUnmount(() => {
               :key="opt.key"
               @click="tierSetting = opt.key as any"
               :class="[
-                'py-2 rounded-xl border text-xs transition',
-                tierSetting === opt.key ? 'bg-[#689f4e] text-white font-semibold border-transparent' : 'agy-subcard text-sub',
+                'py-2 rounded-xl text-xs transition',
+                tierSetting === opt.key ? 'agy-btn-primary' : 'agy-subcard text-sub hover:text-main',
               ]"
             >
               {{ opt.label }}
             </button>
           </div>
           <label class="flex items-center gap-2 text-sub cursor-pointer">
-            <input v-model="tierSyncBudget" type="checkbox" class="rounded" />
+            <input v-model="tierSyncBudget" type="checkbox" class="rounded accent-[#18191c] dark:accent-[#f4f4f6]" />
             <span>同步更新本周剩余配额的推荐预算基准</span>
           </label>
           <p class="text-[11px] text-muted">
@@ -3117,7 +3271,7 @@ onBeforeUnmount(() => {
           <button
             @click="submitTierSetting"
             :disabled="tierSaving"
-            class="w-full py-2 rounded-xl bg-[#689f4e] text-white font-semibold text-sm hover:opacity-90 disabled:opacity-50"
+            class="w-full py-2.5 rounded-full agy-btn-primary text-sm disabled:opacity-50"
           >
             {{ tierSaving ? '保存中...' : '保存设置' }}
           </button>
@@ -3128,26 +3282,26 @@ onBeforeUnmount(() => {
 
     <!-- 弹窗 7：自定义平台标签排序 & 置顶/折叠管理（模块 E） -->
     <Transition name="lg-modal">
-      <div v-if="showTabManager" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
+      <div v-if="showTabManager" @click.self="showTabManager = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
       <div class="agy-modal w-full max-w-md p-5 max-h-[88vh] flex flex-col">
-        <div class="flex items-center justify-between mb-3">
+        <div class="flex items-start justify-between mb-3">
           <div>
-            <h2 class="text-base font-semibold text-main">自定义平台标签</h2>
-            <p class="text-[11px] text-muted">拖动或点 ↑↓ 自由调整顺序，不常用的可一键收进「更多」</p>
+            <h2 class="text-base font-semibold tracking-tight text-main">自定义平台标签</h2>
+            <p class="text-[11px] text-muted mt-0.5">拖动或点 ↑↓ 自由调整顺序，不常用的可一键收进「更多」</p>
           </div>
-          <button @click="showTabManager = false" class="text-sub hover:text-main">✕</button>
+          <button @click="showTabManager = false" class="h-7 w-7 lg-icon-bare text-xs shrink-0">✕</button>
         </div>
 
         <div class="flex items-center gap-2 mb-3 text-xs">
           <button
             @click="autoSortTabsByUsage"
-            class="flex-1 py-1.5 px-2.5 rounded-xl bg-emerald-500/15 text-[#2d9d6a] font-medium hover:bg-emerald-500/25 transition"
+            class="flex-1 py-1.5 px-3 rounded-full agy-badge-jade font-medium hover:opacity-90 transition"
           >
             ✨ 按用量智能排序
           </button>
           <button
             @click="resetDefaultTabs"
-            class="py-1.5 px-3 rounded-xl agy-seg text-sub hover:text-main transition"
+            class="py-1.5 px-3 rounded-full agy-seg text-sub hover:text-main transition"
           >
             恢复默认
           </button>
@@ -3170,16 +3324,16 @@ onBeforeUnmount(() => {
           >
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-muted select-none">⋮⋮</span>
-              <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: PLATFORM_META[key].color }" />
+              <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: PLATFORM_META[key].color }" />
               <span class="font-medium text-main truncate">{{ PLATFORM_META[key].label }}</span>
             </div>
             <div class="flex items-center gap-1 shrink-0">
               <button
                 @click="toggleTabPinned(key)"
                 :class="[
-                  'px-2 py-0.5 rounded-lg text-[10px] font-medium transition',
+                  'px-2.5 py-0.5 rounded-full text-[10px] font-medium transition',
                   tabsConfig.pinned.includes(key)
-                    ? 'bg-[#689f4e] text-white'
+                    ? 'agy-btn-primary'
                     : 'agy-seg text-muted hover:text-main',
                 ]"
               >
@@ -3188,14 +3342,14 @@ onBeforeUnmount(() => {
               <button
                 @click="moveTab(idx, -1)"
                 :disabled="idx === 0"
-                class="w-6 h-6 rounded-lg agy-seg text-sub hover:text-main disabled:opacity-30 flex items-center justify-center"
+                class="w-6 h-6 rounded-full agy-seg text-sub hover:text-main disabled:opacity-30 flex items-center justify-center"
               >
                 ↑
               </button>
               <button
                 @click="moveTab(idx, 1)"
                 :disabled="idx === tabsConfig.order.length - 1"
-                class="w-6 h-6 rounded-lg agy-seg text-sub hover:text-main disabled:opacity-30 flex items-center justify-center"
+                class="w-6 h-6 rounded-full agy-seg text-sub hover:text-main disabled:opacity-30 flex items-center justify-center"
               >
                 ↓
               </button>
@@ -3206,7 +3360,7 @@ onBeforeUnmount(() => {
         <button
           @click="saveTabsConfig"
           :disabled="tabManagerSaving"
-          class="w-full py-2 rounded-xl bg-[#689f4e] text-white font-semibold text-sm hover:opacity-90 disabled:opacity-50"
+          class="w-full py-2.5 rounded-full agy-btn-primary text-sm disabled:opacity-50"
         >
           {{ tabManagerSaving ? '同步到云端...' : '保存布局' }}
         </button>
@@ -3216,11 +3370,11 @@ onBeforeUnmount(() => {
 
     <!-- 弹窗 4：密钥配置 -->
     <Transition name="lg-modal">
-      <div v-if="showKeyModal" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
+      <div v-if="showKeyModal" @click.self="showKeyModal = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
       <div class="agy-modal w-full max-w-sm p-5">
         <div class="flex items-center justify-between mb-4">
-          <h2 class="text-base font-semibold text-main">访问与管理员密钥</h2>
-          <button @click="showKeyModal = false" class="text-sub hover:text-main">✕</button>
+          <h2 class="text-base font-semibold tracking-tight text-main">访问与管理员密钥</h2>
+          <button @click="showKeyModal = false" class="h-7 w-7 lg-icon-bare text-xs">✕</button>
         </div>
         <div class="space-y-3 text-xs">
           <div>
@@ -3231,7 +3385,7 @@ onBeforeUnmount(() => {
             <label class="block text-sub mb-1">家庭只读密钥（Viewer Key）</label>
             <input v-model="inputViewerKey" type="password" placeholder="可选" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main" />
           </div>
-          <button @click="saveKeys" class="w-full py-2 rounded-xl bg-[#689f4e] text-white font-semibold text-sm hover:opacity-90">
+          <button @click="saveKeys" class="w-full py-2.5 rounded-full agy-btn-primary text-sm">
             保存并刷新
           </button>
         </div>

@@ -4,8 +4,8 @@
   "description": "全平台多 AI 模型用量、花费、配额与共享组液态玻璃监控看板",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#e7ebf0",
-  "theme_color": "#e7ebf0",
+  "background_color": "#ececef",
+  "theme_color": "#ececef",
   "orientation": "portrait-primary",
   "icons": [
     {

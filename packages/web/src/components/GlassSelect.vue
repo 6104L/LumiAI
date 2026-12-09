@@ -92,8 +92,8 @@ onBeforeUnmount(() => {
     type="button"
     @click="toggle"
     :class="[
-      'w-full rounded-xl agy-input px-3 py-2 text-xs text-main flex items-center justify-between gap-2 transition text-left cursor-pointer',
-      open && 'ring-2 ring-[#689f4e]/35 border-[#689f4e]/60',
+      'w-full rounded-xl agy-input px-3 py-2 text-xs text-main flex items-center justify-between gap-2 transition text-left cursor-pointer leading-normal',
+      open && 'agy-ring-active',
     ]"
   >
     <span class="flex items-center gap-1.5 min-w-0 truncate">
@@ -133,8 +133,8 @@ onBeforeUnmount(() => {
           :class="[
             'w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition text-left',
             opt.value === modelValue
-              ? 'bg-[#689f4e]/18 text-[#2d9d6a] font-semibold'
-              : 'text-main hover:bg-black/[0.045] dark:hover:bg-white/[0.09]',
+              ? 'agy-btn-primary'
+              : 'text-main hover:bg-black/[0.045] dark:hover:bg-white/[0.08]',
           ]"
         >
           <span class="flex items-center gap-2 min-w-0 truncate">
@@ -147,7 +147,7 @@ onBeforeUnmount(() => {
           </span>
           <svg
             v-if="opt.value === modelValue"
-            class="w-3.5 h-3.5 shrink-0 text-[#689f4e]"
+            class="w-3.5 h-3.5 shrink-0"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
