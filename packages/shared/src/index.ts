@@ -16,6 +16,7 @@ export type Provider =
   | 'other';
 export type PlatformKey =
   | 'antigravity'
+  | 'pi'
   | 'claude_code'
   | 'claude'
   | 'codex'
@@ -97,7 +98,7 @@ export interface IngestUsageEvent {
   source?: string;
 }
 
-export type QuotaPoolKey = 'gemini' | 'claude' | 'gemini_5h' | 'claude_5h';
+export type QuotaPoolKey = 'gemini' | 'claude' | 'gemini_5h' | 'claude_5h' | 'pi_gemini';
 export type ProvenanceTag = 'official_live' | 'local_exact' | 'api_balance' | 'estimated_import' | 'manual' | 'none';
 
 export interface PlatformTabsConfig {
@@ -143,6 +144,7 @@ export interface QuotaInput {
 export interface PoolQuotaView {
   pool: QuotaPoolKey;
   label: string;
+  window_label?: string;
   remaining_pct: number;
   source: 'auto' | 'manual' | 'estimated';
   reset_at_ms: number | null;
@@ -152,6 +154,8 @@ export interface PoolQuotaView {
   observed_at_ms: number | null;
   burn_rate_per_day_usd?: number;
   estimated_hours_left?: number | null;
+  period_tokens?: number;
+  period_cost_usd?: number;
 }
 
 export interface ModelBreakdownItem {
@@ -250,6 +254,7 @@ export interface DashboardResponse {
   quotas: {
     gemini: PoolQuotaView;
     claude: PoolQuotaView;
+    pi_gemini?: PoolQuotaView;
   };
   quotas_5h?: {
     gemini: PoolQuotaView;
@@ -281,6 +286,7 @@ export interface DashboardResponse {
 
 export const PLATFORM_META: Record<PlatformKey, { label: string; color: string; group?: 'main' | 'cn' }> = {
   antigravity: { label: 'Antigravity', color: '#689f4e', group: 'main' },
+  pi: { label: 'Pi', color: '#8b5cf6', group: 'main' },
   claude_code: { label: 'Claude Code', color: '#ea580c', group: 'main' },
   claude: { label: 'Claude', color: '#f97316', group: 'main' },
   codex: { label: 'Codex', color: '#10b981', group: 'main' },
@@ -340,6 +346,16 @@ export const DEFAULT_PRICING: Record<string, ModelPricing> = {
     cache_read_per_m: 0.03,
     cache_write_per_m: 0.075,
     output_per_m: 2.5,
+  },
+  'gemini-3-5-flash-lite': {
+    model_id: 'gemini-3-5-flash-lite',
+    display_name: 'Gemini 3.5 Flash-Lite',
+    provider: 'gemini',
+    color: '#2dd4bf',
+    input_per_m: 0.1,
+    cache_read_per_m: 0.01,
+    cache_write_per_m: 0.025,
+    output_per_m: 0.4,
   },
   'gemini-3-1-pro': {
     model_id: 'gemini-3-1-pro',
@@ -756,7 +772,10 @@ export function normalizeModel(rawModel: string, rawDisplay?: string): {
   if (s.includes('carbon')) return { model_id: 'gemini-4-carbon', display_name: 'Gemini 4 Carbon', provider: 'gemini' };
   if (s.includes('hydrogen')) return { model_id: 'gemini-4-hydrogen', display_name: 'Gemini 4 Hydrogen', provider: 'gemini' };
 
-  // Gemini 3.x / 2.5 系列（含 AI Studio & Gemini 网页版常用模型）
+  // Gemini 3.x / 2.5 系列（含 Pi / AI Studio & Gemini 网页版常用模型）
+  if (s.includes('3.5') || s.includes('3-5')) {
+    return { model_id: 'gemini-3-5-flash-lite', display_name: 'Gemini 3.5 Flash-Lite', provider: 'gemini' };
+  }
   if (s.includes('3.1') || s.includes('3-1')) {
     return { model_id: 'gemini-3-1-pro', display_name: 'Gemini 3.1 Pro', provider: 'gemini' };
   }

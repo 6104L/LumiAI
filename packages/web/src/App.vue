@@ -79,6 +79,7 @@ const selectedDayModels = ref<any[]>([]);
 
 const ALL_PLATFORM_KEYS: PlatformKey[] = [
   'antigravity',
+  'pi',
   'claude_code',
   'claude',
   'codex',
@@ -100,6 +101,7 @@ const ALL_PLATFORM_KEYS: PlatformKey[] = [
 
 const DEFAULT_PINNED_KEYS: PlatformKey[] = [
   'antigravity',
+  'pi',
   'claude_code',
   'claude',
   'codex',
@@ -303,7 +305,7 @@ const importStatusMsg = ref('');
 const importLoading = ref(false);
 
 // 校准表单
-const calPool = ref<'gemini' | 'claude'>('gemini');
+const calPool = ref<'gemini' | 'claude' | 'pi_gemini'>('gemini');
 const calRemaining = ref(80);
 const calBudget = ref(250);
 const calResetHours = ref(120);
@@ -359,6 +361,7 @@ const newModelSaving = ref(false);
 function defaultProviderForPlatform(plat: PlatformKey): string {
   const map: Record<PlatformKey, string> = {
     antigravity: 'gemini',
+    pi: 'gemini',
     claude_code: 'claude',
     claude: 'claude',
     codex: 'openai',
@@ -429,6 +432,7 @@ async function submitNewCustomModel(target: 'import' | 'manual') {
 function getModelsForPlatform(plat: PlatformKey) {
   const providerMap: Record<PlatformKey, string[]> = {
     antigravity: ['gemini', 'claude'],
+    pi: ['gemini', 'claude', 'openai'],
     claude_code: ['claude'],
     claude: ['claude'],
     codex: ['openai'],
@@ -475,6 +479,7 @@ const importPlatformOptions: GlassSelectOption[] = [
 ];
 
 const manualPlatformOptions: GlassSelectOption[] = [
+  { value: 'pi', label: 'Pi', dot: '#8b5cf6' },
   { value: 'claude', label: 'Claude', dot: '#f97316' },
   { value: 'claude_code', label: 'Claude Code', dot: '#ea580c' },
   { value: 'chatgpt', label: 'ChatGPT', dot: '#14b8a6' },
@@ -533,6 +538,10 @@ const PLATFORM_IMPORT_GUIDE: Record<
 > = {
   antigravity: {
     guide: 'Antigravity 建议直接在本机运行采集器自动同步，也可导入标准 JSON / CSV 用量表。',
+    supportsApi: false,
+  },
+  pi: {
+    guide: 'Pi 已接入本机 ~/.pi/agent/sessions 后台自动精准同步（含 Google AI Ultra 月度池消耗），无需手动导入。',
     supportsApi: false,
   },
   claude_code: {
@@ -783,7 +792,7 @@ function tierBadgeClass(tier?: string): string {
   return 'agy-seg text-sub';
 }
 
-function openCalibrate(pool: 'gemini' | 'claude' = 'gemini') {
+function openCalibrate(pool: 'gemini' | 'claude' | 'pi_gemini' = 'gemini') {
   calPool.value = pool;
   const q = data.value?.quotas[pool];
   calRemaining.value = q ? q.remaining_pct : 100;
@@ -791,7 +800,7 @@ function openCalibrate(pool: 'gemini' | 'claude' = 'gemini') {
   if (q?.reset_at_ms && q.reset_at_ms > Date.now()) {
     calResetHours.value = Math.max(1, Math.round((q.reset_at_ms - Date.now()) / 3600_000));
   } else {
-    calResetHours.value = 120;
+    calResetHours.value = pool === 'pi_gemini' ? 720 : 120;
   }
   showCalibrate.value = true;
 }
@@ -1383,7 +1392,7 @@ const activeMascotBg = computed<{ src: string; label: string; isGroup?: boolean 
   }
 
   // 3. 按当前选中的平台自动匹配二创背景
-  if (platform.value === 'antigravity' || platform.value === 'gemini' || platform.value === 'ai_studio') {
+  if (platform.value === 'antigravity' || platform.value === 'pi' || platform.value === 'gemini' || platform.value === 'ai_studio') {
     return { src: '/themes/gemini-girl.webp?v=2', label: 'Gemini' };
   }
   if (platform.value === 'chatgpt' || platform.value === 'codex') {
@@ -2089,6 +2098,81 @@ onBeforeUnmount(() => {
                 </div>
               </div>
             </div>
+
+            <!-- Pi Google AI Ultra 独立第三方月度池（与 AGY 双窗口完全独立） -->
+            <div
+              v-if="data.quotas.pi_gemini"
+              @click="openCalibrate('pi_gemini')"
+              class="agy-subcard p-3 mt-2.5 cursor-pointer transition"
+            >
+              <div class="flex items-center justify-between mb-2">
+                <div class="flex items-center gap-1.5 text-xs font-medium text-main">
+                  <span class="w-1.5 h-1.5 rounded-full bg-[#8b5cf6]" />
+                  <span>{{ data.quotas.pi_gemini.label }}</span>
+                  <span class="px-1.5 py-0.5 rounded-full text-[9.5px] agy-seg text-sub font-normal">
+                    {{ data.quotas.pi_gemini.window_label || '月度池' }} · 独立于 AGY
+                  </span>
+                </div>
+                <span class="text-sm font-semibold tabular-nums text-main">
+                  {{ data.quotas.pi_gemini.remaining_pct.toFixed(1).replace(/\.0$/, '') }}%
+                </span>
+              </div>
+              <div class="h-1.5 w-full rounded-full agy-track overflow-hidden mb-2">
+                <div
+                  class="h-full rounded-full transition-all duration-500"
+                  :style="{
+                    width: `${Math.max(2, data.quotas.pi_gemini.remaining_pct)}%`,
+                    backgroundColor: data.quotas.pi_gemini.remaining_pct > 25 ? '#8b5cf6' : '#e5484d',
+                  }"
+                />
+              </div>
+              <div class="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] text-muted">
+                <span class="truncate">{{ data.quotas.pi_gemini.reset_label }}</span>
+                <span class="shrink-0 tabular-nums">
+                  参考月池 ${{ data.quotas.pi_gemini.weekly_budget_usd }} · {{ data.quotas.pi_gemini.source === 'auto' ? '429校准' : data.quotas.pi_gemini.source === 'manual' ? '手动校准' : '按Token估算' }}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 1A-PI. Pi 平台专属：Google AI Ultra 独立月度额度卡片 -->
+          <section v-if="platform === 'pi' && data.quotas.pi_gemini" class="agy-card p-3.5 sm:p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div class="flex items-center gap-2">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#8b5cf6] shrink-0" />
+                <span class="text-sm font-semibold tracking-tight text-main">Pi · Google AI Ultra 月度池</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium agy-seg text-sub">
+                  {{ data.quotas.pi_gemini.source === 'auto' ? '429精确重置' : data.quotas.pi_gemini.source === 'manual' ? '已校准' : '本地Token估算' }}
+                </span>
+              </div>
+              <button
+                @click="openCalibrate('pi_gemini')"
+                class="h-[26px] px-2.5 rounded-full text-[11px] agy-seg text-sub hover:text-main active:scale-95 transition"
+              >
+                校准月池
+              </button>
+            </div>
+            <div @click="openCalibrate('pi_gemini')" class="agy-subcard p-3 cursor-pointer transition">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-medium text-main">第三方共享月度额度（不扣 AGY）</span>
+                <span class="text-sm font-semibold tabular-nums text-main">
+                  {{ data.quotas.pi_gemini.remaining_pct.toFixed(1).replace(/\.0$/, '') }}%
+                </span>
+              </div>
+              <div class="h-1.5 w-full rounded-full agy-track overflow-hidden mb-2">
+                <div
+                  class="h-full rounded-full transition-all duration-500"
+                  :style="{
+                    width: `${Math.max(2, data.quotas.pi_gemini.remaining_pct)}%`,
+                    backgroundColor: data.quotas.pi_gemini.remaining_pct > 25 ? '#8b5cf6' : '#e5484d',
+                  }"
+                />
+              </div>
+              <div class="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] text-muted">
+                <span class="truncate">{{ data.quotas.pi_gemini.reset_label }}</span>
+                <span class="shrink-0 tabular-nums">参考预算 ${{ data.quotas.pi_gemini.weekly_budget_usd }}/月</span>
+              </div>
+            </div>
           </section>
 
           <!-- 1B-DS. DeepSeek 官方 API 余额卡片（每 30 分钟云端自动同步 + 差值自动记账） -->
@@ -2144,21 +2228,23 @@ onBeforeUnmount(() => {
               <div class="flex items-center gap-2 text-sm font-medium text-main">
                 <span>
                   {{
-                    platform === 'claude_code'
-                      ? 'Claude Code（本地自动同步）'
-                      : platform === 'claude'
-                        ? 'Claude（网页 / 导出导入）'
-                        : platform === 'codex'
-                          ? 'OpenAI Codex（本地自动同步）'
-                          : platform === 'chatgpt'
-                            ? 'ChatGPT（网页 / 导出导入）'
-                            : platform === 'deepseek'
-                              ? 'DeepSeek（Harness / API / 网页）'
-                              : platform === 'gemini'
-                                ? 'Gemini（网页 / App）'
-                                : platform === 'ai_studio'
-                                  ? 'Google AI Studio'
-                                  : `${CN_PLATFORMS.find((x) => x.key === platform)?.label || platform}（API / 快捷记账）`
+                    platform === 'pi'
+                      ? 'Pi（Google AI Ultra 本地自动同步）'
+                      : platform === 'claude_code'
+                        ? 'Claude Code（本地自动同步）'
+                        : platform === 'claude'
+                          ? 'Claude（网页 / 导出导入）'
+                          : platform === 'codex'
+                            ? 'OpenAI Codex（本地自动同步）'
+                            : platform === 'chatgpt'
+                              ? 'ChatGPT（网页 / 导出导入）'
+                              : platform === 'deepseek'
+                                ? 'DeepSeek（Harness / API / 网页）'
+                                : platform === 'gemini'
+                                  ? 'Gemini（网页 / App）'
+                                  : platform === 'ai_studio'
+                                    ? 'Google AI Studio'
+                                    : `${CN_PLATFORMS.find((x) => x.key === platform)?.label || platform}（API / 快捷记账）`
                   }}
                 </span>
                 <span
@@ -2170,15 +2256,17 @@ onBeforeUnmount(() => {
               </div>
               <div class="text-[11px] text-sub mt-0.5">
                 {{
-                  platform === 'claude_code'
-                    ? '已接入本机 ~/.claude/projects 后台每 30 秒全自动精准采集'
-                    : platform === 'codex'
-                      ? '已接入本机 ~/.codex 后台每 30 秒全自动精准采集'
-                      : '支持五合一浏览器扩展自动上报、官方导出包一键导入或手动记账'
+                  platform === 'pi'
+                    ? '已接入本机 ~/.pi/agent/sessions 后台自动精准采集（独立月度池，不扣 AGY）'
+                    : platform === 'claude_code'
+                      ? '已接入本机 ~/.claude/projects 后台每 30 秒全自动精准采集'
+                      : platform === 'codex'
+                        ? '已接入本机 ~/.codex 后台每 30 秒全自动精准采集'
+                        : '支持五合一浏览器扩展自动上报、官方导出包一键导入或手动记账'
                 }}
               </div>
             </div>
-            <div v-if="platform !== 'codex' && platform !== 'claude_code'" class="flex items-center gap-1.5 shrink-0">
+            <div v-if="platform !== 'codex' && platform !== 'claude_code' && platform !== 'pi'" class="flex items-center gap-1.5 shrink-0">
               <button
                 @click="openImportModal(platform)"
                 class="h-7 px-3 rounded-full agy-seg text-main text-xs hover:opacity-90 active:scale-95 transition"
@@ -2746,28 +2834,34 @@ onBeforeUnmount(() => {
         <div class="space-y-3 text-xs">
           <div>
             <label class="block text-sub mb-1">额度池</label>
-            <div class="grid grid-cols-2 gap-1.5 rounded-full agy-seg p-1">
+            <div class="grid grid-cols-3 gap-1 rounded-full agy-seg p-1">
               <button
                 @click="openCalibrate('gemini')"
-                :class="['h-7 rounded-full transition', calPool === 'gemini' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
+                :class="['h-7 rounded-full transition text-[11px]', calPool === 'gemini' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
               >
-                Gemini
+                AGY Gemini
               </button>
               <button
                 @click="openCalibrate('claude')"
-                :class="['h-7 rounded-full transition', calPool === 'claude' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
+                :class="['h-7 rounded-full transition text-[11px]', calPool === 'claude' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
               >
-                Claude
+                AGY Claude
+              </button>
+              <button
+                @click="openCalibrate('pi_gemini')"
+                :class="['h-7 rounded-full transition text-[11px]', calPool === 'pi_gemini' ? 'agy-btn-primary' : 'text-sub hover:text-main']"
+              >
+                Pi Gemini
               </button>
             </div>
           </div>
           <div>
-            <label class="block text-sub mb-1">当前官方剩余百分比 (%)</label>
+            <label class="block text-sub mb-1">{{ calPool === 'pi_gemini' ? '当前估算剩余百分比 (%)' : '当前官方剩余百分比 (%)' }}</label>
             <input v-model.number="calRemaining" type="number" min="0" max="100" step="0.1" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main tabular-nums" />
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="block text-sub mb-1">周预算折算 ($)</label>
+              <label class="block text-sub mb-1">{{ calPool === 'pi_gemini' ? '月预算折算 ($)' : '周预算折算 ($)' }}</label>
               <input v-model.number="calBudget" type="number" min="10" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main tabular-nums" />
             </div>
             <div>

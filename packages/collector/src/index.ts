@@ -16,6 +16,7 @@ import { scanCodexSessions } from './codex.js';
 import { scanDeepSeekHarnessSessions } from './dsh.js';
 import { scanClaudeCodeSessions } from './claude-code.js';
 import { scanWindApiTurns } from './wind-api.js';
+import { scanPiSessions } from './pi.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -335,12 +336,17 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
   if (ccEvents.length > 0) newlyCollected.push(...ccEvents);
   const windApiEvents = scanWindApiTurns(cfg.timezoneOffsetMinutes, state);
   if (windApiEvents.length > 0) newlyCollected.push(...windApiEvents);
+  const piScan = scanPiSessions(cfg.timezoneOffsetMinutes, state);
+  if (piScan.events.length > 0) newlyCollected.push(...piScan.events);
 
   const dedupMap = new Map<string, IngestUsageEvent>();
   for (const ev of queued) dedupMap.set(ev.event_key, ev);
   for (const ev of newlyCollected) dedupMap.set(ev.event_key, ev);
   const allPending = Array.from(dedupMap.values());
   let { quotas, detectedTier } = await probeCliQuotas();
+  if (piScan.quotas.length > 0) {
+    quotas = [...quotas, ...piScan.quotas];
+  }
   const localMirrorUrl = 'http://127.0.0.1:3845';
   if (cfg.serverUrl !== localMirrorUrl && quotas.length === 0) {
     try {
@@ -434,15 +440,36 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
     }
   }
 
+  // 保护旧版远端服务端：若远端 /api/health 未声明支持 pi 平台，则暂不向远端发送 pi 事件（避免被旧版 sanitizePlatform 误归为 antigravity）
+  let remotePending = allPending;
+  let remoteQuotas = quotas;
+  if (cfg.serverUrl !== localMirrorUrl && allPending.some((e) => e.platform === 'pi')) {
+    let remoteSupportsPi = false;
+    try {
+      const hResp = await fetch(`${cfg.serverUrl}/api/health`, { signal: AbortSignal.timeout(5_000) });
+      if (hResp.ok) {
+        const hData = (await hResp.json()) as { platforms?: string[] };
+        remoteSupportsPi = Array.isArray(hData.platforms) && hData.platforms.includes('pi');
+      }
+    } catch {
+      remoteSupportsPi = false;
+    }
+    if (!remoteSupportsPi) {
+      remotePending = allPending.filter((e) => e.platform !== 'pi');
+      remoteQuotas = quotas.filter((q) => q.pool !== 'pi_gemini');
+    }
+  }
+
   // 分批上传（云端 D1 逐条写入，每批 40 条避免超过 Workers 请求超时）
   const cloudBatchSize = cfg.serverUrl === localMirrorUrl ? 200 : 40;
   let uploadedCount = 0;
   let insertedTotal = 0;
   const remaining: IngestUsageEvent[] = [];
 
-  for (let i = 0; i < Math.max(1, Math.ceil(allPending.length / cloudBatchSize)); i++) {
-    const chunk = allPending.slice(i * cloudBatchSize, (i + 1) * cloudBatchSize);
-    const sendQuotas = i === 0 ? quotas : [];
+  for (let i = 0; i < Math.max(1, Math.ceil(remotePending.length / cloudBatchSize)); i++) {
+    const chunk = remotePending.slice(i * cloudBatchSize, (i + 1) * cloudBatchSize);
+    const sendQuotas = i === 0 ? remoteQuotas : [];
+    if (chunk.length === 0 && sendQuotas.length === 0) continue;
     try {
       const resp = await fetch(`${cfg.serverUrl}/api/ingest`, {
         method: 'POST',
@@ -451,7 +478,7 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
           Authorization: `Bearer ${cfg.deviceToken}`,
         },
         body: JSON.stringify({
-          agent_version: '1.2.1',
+          agent_version: '1.3.0',
           detected_tier: detectedTier,
           events: chunk,
           quotas: sendQuotas,
@@ -467,7 +494,7 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
       lastHeartbeatMs = Date.now();
     } catch (err: any) {
       console.error(`[AGY Collector] 上报失败，已暂存本地离线队列等待重试:`, err?.message || err);
-      remaining.push(...allPending.slice(i * cloudBatchSize));
+      remaining.push(...remotePending.slice(i * cloudBatchSize));
       break;
     }
   }
