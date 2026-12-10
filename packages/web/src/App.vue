@@ -2697,10 +2697,6 @@ onBeforeUnmount(() => {
                 <span v-if="heatmapView === 'heatmap'" class="text-[11px] text-muted">
                   起自 {{ heatmapStartShort }} · 第 {{ data.heatmap.current_week }} 周
                 </span>
-                <span v-else class="text-[11px] text-muted tabular-nums">
-                  {{ dailyUsageStats.activeCount }} 天有记录 · 日均
-                  {{ modelMetric === 'usd' ? fmtUsd(dailyUsageStats.avgUsd) : formatTokensCompact(dailyUsageStats.avgTokens, unit) }}
-                </span>
               </div>
               <div class="flex items-center gap-2">
                 <div v-if="heatmapView === 'heatmap'" class="hidden sm:flex items-center gap-1 text-[10px] text-muted">
