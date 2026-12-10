@@ -101,6 +101,41 @@ export interface IngestUsageEvent {
 export type QuotaPoolKey = 'gemini' | 'claude' | 'gemini_5h' | 'claude_5h' | 'pi_gemini';
 export type ProvenanceTag = 'official_live' | 'local_exact' | 'api_balance' | 'estimated_import' | 'manual' | 'none';
 
+export type AiPerkCategory = 'independent_quota' | 'free_tier' | 'member_perk' | 'release_radar';
+export type AiPerkStatus = 'unread' | 'active' | 'claimed' | 'dismissed';
+
+export interface AiPerkItem {
+  id: string;
+  title: string;
+  vendor: string;
+  category: AiPerkCategory;
+  is_independent: boolean;
+  summary: string;
+  how_to_use: string;
+  url: string;
+  tags: string[];
+  status: AiPerkStatus;
+  priority: number;
+  source: string;
+  expires_at_ms: number | null;
+  discovered_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface PiOAuthHealth {
+  connected: boolean;
+  days_left: number | null;
+  updated_at_ms: number | null;
+  needs_relogin_soon: boolean;
+}
+
+export interface PerksResponse {
+  items: AiPerkItem[];
+  unread_count: number;
+  last_scan_at_ms: number | null;
+  pi_oauth?: PiOAuthHealth;
+}
+
 export interface PlatformTabsConfig {
   order: PlatformKey[];
   pinned: PlatformKey[];

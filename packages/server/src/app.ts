@@ -23,6 +23,7 @@ import {
   type PlatformKey,
   type PlatformSummaryItem,
   type PlatformTabsConfig,
+  type PiOAuthHealth,
   type PoolQuotaView,
   type ProvenanceTag,
   type QuotaInput,
@@ -38,12 +39,20 @@ import {
   toConnectorView,
   type ConnectorRow,
 } from './connectors.js';
+import {
+  ensurePerksTableAndSeed,
+  listPerks,
+  sanitizePerkCategory,
+  sanitizePerkStatus,
+  scanLivePerks,
+} from './perks.js';
 
 export interface AppConfig {
   adminKey: string;
   viewerKey?: string;
   deepseekApiKey?: string;
   timezoneOffsetMinutes: number;
+  getPiOAuthHealth?: () => PiOAuthHealth | undefined;
 }
 
 /** 调用 DeepSeek 官方只读余额接口，并将余额减少差值自动记账为 DeepSeek 消耗 */
@@ -1710,6 +1719,126 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       version: 1,
       accounts,
     });
+  });
+
+  // 10. AI 独立额度 & 薅羊毛雷达（Wind / Wind Core / Lumi AI 三端共享同一数据源）
+  app.get('/api/perks', async (c) => {
+    const db = getDb(c);
+    const cfg = getConfig(c);
+    if (!hasReadAccess(c, cfg)) return c.json({ error: 'Unauthorized' }, 401);
+    const piOAuth = cfg.getPiOAuthHealth?.();
+    const res = await listPerks(db, piOAuth);
+    return c.json(res);
+  });
+
+  app.post('/api/perks/scan', async (c) => {
+    const db = getDb(c);
+    const cfg = getConfig(c);
+    if (!isAdminRequest(c, cfg)) return c.json({ error: 'Admin key required' }, 403);
+    const scan = await scanLivePerks(db);
+    const piOAuth = cfg.getPiOAuthHealth?.();
+    const list = await listPerks(db, piOAuth);
+    return c.json({ ...scan, ...list });
+  });
+
+  app.post('/api/perks', async (c) => {
+    const db = getDb(c);
+    const cfg = getConfig(c);
+    if (!isAdminRequest(c, cfg)) return c.json({ error: 'Admin key required' }, 403);
+    await ensurePerksTableAndSeed(db);
+    const body = await c.req.json().catch(() => null);
+    const title = String(body?.title || '').trim();
+    if (!title) return c.json({ error: '请填写福利标题' }, 400);
+    const now = Date.now();
+    const id =
+      String(body?.id || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .slice(0, 64) || `perk_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const vendor = String(body?.vendor || '自定义来源').trim().slice(0, 60);
+    const category = sanitizePerkCategory(body?.category);
+    const isIndependent = body?.is_independent !== false ? 1 : 0;
+    const summary = String(body?.summary || '').trim().slice(0, 500);
+    const howToUse = String(body?.how_to_use || '').trim().slice(0, 500);
+    const url = String(body?.url || '').trim().slice(0, 300);
+    const tags = Array.isArray(body?.tags)
+      ? body.tags.map((t: unknown) => String(t).trim()).filter(Boolean).slice(0, 8)
+      : typeof body?.tags === 'string'
+        ? body.tags
+            .split(/[,，\s]+/)
+            .map((t: string) => t.trim())
+            .filter(Boolean)
+            .slice(0, 8)
+        : isIndependent
+          ? ['独立额度']
+          : [];
+    const status = sanitizePerkStatus(body?.status || 'unread');
+    const priority = Math.max(1, Math.min(100, Math.floor(Number(body?.priority || 85))));
+    const expiresAtMs = body?.expires_at_ms ? Number(body.expires_at_ms) : null;
+
+    await db.run(
+      `INSERT INTO ai_perks
+        (id, title, vendor, category, is_independent, summary, how_to_use, url, tags_json, status, priority, source, expires_at_ms, discovered_at_ms, updated_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         vendor = excluded.vendor,
+         category = excluded.category,
+         is_independent = excluded.is_independent,
+         summary = excluded.summary,
+         how_to_use = excluded.how_to_use,
+         url = excluded.url,
+         tags_json = excluded.tags_json,
+         status = excluded.status,
+         priority = excluded.priority,
+         expires_at_ms = excluded.expires_at_ms,
+         updated_at_ms = excluded.updated_at_ms`,
+      [
+        id,
+        title,
+        vendor,
+        category,
+        isIndependent,
+        summary,
+        howToUse,
+        url,
+        JSON.stringify(tags),
+        status,
+        priority,
+        expiresAtMs && Number.isFinite(expiresAtMs) ? expiresAtMs : null,
+        now,
+        now,
+      ]
+    );
+    return c.json({ ok: true, id });
+  });
+
+  app.patch('/api/perks/:id', async (c) => {
+    const db = getDb(c);
+    const cfg = getConfig(c);
+    if (!isAdminRequest(c, cfg)) return c.json({ error: 'Admin key required' }, 403);
+    await ensurePerksTableAndSeed(db);
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => null);
+    if (!body?.status) return c.json({ error: 'Missing status' }, 400);
+    const status = sanitizePerkStatus(body.status);
+    const res = await db.run('UPDATE ai_perks SET status = ?, updated_at_ms = ? WHERE id = ?', [
+      status,
+      Date.now(),
+      id,
+    ]);
+    return c.json({ ok: true, id, status, changed: res.changes });
+  });
+
+  app.delete('/api/perks/:id', async (c) => {
+    const db = getDb(c);
+    const cfg = getConfig(c);
+    if (!isAdminRequest(c, cfg)) return c.json({ error: 'Admin key required' }, 403);
+    await ensurePerksTableAndSeed(db);
+    const id = c.req.param('id');
+    const res = await db.run('DELETE FROM ai_perks WHERE id = ?', [id]);
+    return c.json({ ok: true, id, deleted: res.changes });
   });
 
   return app;

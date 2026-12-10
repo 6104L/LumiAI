@@ -8,6 +8,8 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp } from './app.js';
 import { ensureDefaultSeed } from './db.js';
 import { createLocalSqliteAdapter } from './local-db.js';
+import { ensurePerksTableAndSeed, scanLivePerks } from './perks.js';
+import type { PiOAuthHealth } from '@agy-monitor/shared';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..', '..', '..');
@@ -43,6 +45,35 @@ await db.exec(m8);
 const m9 = fs.readFileSync(path.join(rootDir, 'migrations', '0009_perf_indexes.sql'), 'utf-8');
 await db.exec(m9);
 const seed = await ensureDefaultSeed(db, process.env.AGY_DEFAULT_DEVICE_TOKEN);
+await ensurePerksTableAndSeed(db);
+
+function readLocalPiOAuthHealth(): PiOAuthHealth | undefined {
+  const authPath = path.join(os.homedir(), '.pi', 'agent', 'auth.json');
+  try {
+    if (!fs.existsSync(authPath)) {
+      return { connected: false, days_left: null, updated_at_ms: null, needs_relogin_soon: false };
+    }
+    const raw = JSON.parse(fs.readFileSync(authPath, 'utf-8'));
+    const entry = raw?.['google-ai-ultra'];
+    if (!entry || typeof entry !== 'object') {
+      return { connected: false, days_left: null, updated_at_ms: null, needs_relogin_soon: false };
+    }
+    const stat = fs.statSync(authPath);
+    // Google AI Ultra refresh token 7 天过期：按文件最近授权/刷新时间估算剩余天数
+    const updatedAtMs = Math.floor(stat.mtimeMs);
+    const sevenDaysMs = 7 * 86400_000;
+    const elapsedMs = Math.max(0, Date.now() - updatedAtMs);
+    const daysLeft = Math.max(0, Math.round(((sevenDaysMs - elapsedMs) / 86400_000) * 10) / 10);
+    return {
+      connected: true,
+      days_left: daysLeft,
+      updated_at_ms: updatedAtMs,
+      needs_relogin_soon: daysLeft <= 1.2,
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 const app = createApp(
   () => db,
@@ -51,6 +82,7 @@ const app = createApp(
     viewerKey: process.env.VIEWER_KEY || '',
     deepseekApiKey: process.env.DEEPSEEK_API_KEY || '',
     timezoneOffsetMinutes: Number(process.env.DEFAULT_TIMEZONE_OFFSET_MINUTES || 480),
+    getPiOAuthHealth: readLocalPiOAuthHealth,
   })
 );
 
@@ -149,7 +181,14 @@ serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => {
     console.log(`  默认设备 Token: ${seed.createdToken}`);
   }
 
-  // 内置定时增量采集：每 90 秒自动扫描本机 Antigravity (含 WindData) / Codex / 电脑端 DeepSeek (Wind API) / Claude Code / DSH
+  // 内置定时增量采集：每 90 秒自动扫描本机 Antigravity (含 WindData) / Pi / Codex / 电脑端 DeepSeek (Wind API) / Claude Code / DSH
   setTimeout(runLocalIncrementalCollect, 4_000);
   setInterval(runLocalIncrementalCollect, 90_000);
+
+  // 内置 AI 独立额度 & 薅羊毛雷达巡检：启动 20 秒后首检，之后每 6 小时自动巡检一次
+  const runPerkScan = () => {
+    scanLivePerks(db).catch(() => {});
+  };
+  setTimeout(runPerkScan, 20_000);
+  setInterval(runPerkScan, 6 * 3600_000);
 });

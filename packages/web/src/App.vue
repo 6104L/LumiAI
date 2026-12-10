@@ -7,9 +7,14 @@ import {
   PLATFORM_META,
   formatTokens,
   formatTokensCompact,
+  type AiPerkCategory,
+  type AiPerkItem,
+  type AiPerkStatus,
   type AlertConfig,
   type DashboardResponse,
   type HeatmapDay,
+  type PerksResponse,
+  type PiOAuthHealth,
   type PlatformFilter,
   type PlatformKey,
   type PlatformTabsConfig,
@@ -70,6 +75,21 @@ const showManualModal = ref(false);
 const showImportModal = ref(false);
 const showTierModal = ref(false);
 const showTabManager = ref(false);
+const showPerksModal = ref(false);
+const perksItems = ref<AiPerkItem[]>([]);
+const perksUnreadCount = ref(0);
+const perksLastScanMs = ref<number | null>(null);
+const perksPiOAuth = ref<PiOAuthHealth | null>(null);
+const perksScanning = ref(false);
+const perksFilter = ref<'all' | AiPerkCategory>('all');
+const showAddPerkForm = ref(false);
+const newPerkTitle = ref('');
+const newPerkVendor = ref('');
+const newPerkCategory = ref<AiPerkCategory>('independent_quota');
+const newPerkSummary = ref('');
+const newPerkHowTo = ref('');
+const newPerkUrl = ref('');
+const newPerkSaving = ref(false);
 const showCnPlatforms = ref(false);
 const showUnusedSummaryPlatforms = ref(false);
 const quotaWindow = ref<'weekly' | '5h'>('weekly');
@@ -1618,10 +1638,89 @@ function handleGlassPointerMove(e: PointerEvent) {
   el.style.setProperty('--my', `${e.clientY - rect.top}px`);
 }
 
+async function fetchPerks() {
+  try {
+    const resp = await fetch('/api/perks', { headers: authHeaders() });
+    if (!resp.ok) return;
+    const json = (await resp.json()) as PerksResponse;
+    perksItems.value = json.items || [];
+    perksUnreadCount.value = Number(json.unread_count || 0);
+    perksLastScanMs.value = json.last_scan_at_ms ?? null;
+    perksPiOAuth.value = json.pi_oauth ?? null;
+  } catch {
+    // ignore
+  }
+}
+
+async function scanPerksNow() {
+  perksScanning.value = true;
+  try {
+    const resp = await fetch('/api/perks/scan', { method: 'POST', headers: authHeaders() });
+    if (resp.ok) {
+      const json = (await resp.json()) as PerksResponse;
+      perksItems.value = json.items || [];
+      perksUnreadCount.value = Number(json.unread_count || 0);
+      perksLastScanMs.value = json.last_scan_at_ms ?? null;
+      perksPiOAuth.value = json.pi_oauth ?? null;
+    }
+  } finally {
+    perksScanning.value = false;
+  }
+}
+
+async function setPerkStatus(id: string, status: AiPerkStatus) {
+  const resp = await fetch(`/api/perks/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ status }),
+  });
+  if (resp.ok) await fetchPerks();
+}
+
+async function submitNewPerk() {
+  const title = newPerkTitle.value.trim();
+  if (!title) return;
+  newPerkSaving.value = true;
+  try {
+    const resp = await fetch('/api/perks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({
+        title,
+        vendor: newPerkVendor.value.trim() || '自定义来源',
+        category: newPerkCategory.value,
+        is_independent: true,
+        summary: newPerkSummary.value.trim(),
+        how_to_use: newPerkHowTo.value.trim(),
+        url: newPerkUrl.value.trim(),
+        status: 'unread',
+      }),
+    });
+    if (resp.ok) {
+      newPerkTitle.value = '';
+      newPerkVendor.value = '';
+      newPerkSummary.value = '';
+      newPerkHowTo.value = '';
+      newPerkUrl.value = '';
+      showAddPerkForm.value = false;
+      await fetchPerks();
+    }
+  } finally {
+    newPerkSaving.value = false;
+  }
+}
+
+const filteredPerks = computed(() =>
+  perksItems.value.filter(
+    (p) => p.status !== 'dismissed' && (perksFilter.value === 'all' || p.category === perksFilter.value)
+  )
+);
+
 onMounted(() => {
   lastFetchAtMs = Date.now();
   fetchDashboard();
   fetchPricingCatalog();
+  fetchPerks();
   handleWindowScroll();
   window.addEventListener('scroll', handleWindowScroll, { passive: true });
   window.addEventListener('keydown', handleGlobalKeydown);
@@ -1760,6 +1859,31 @@ onBeforeUnmount(() => {
               <path d="m6.34 17.66-1.41 1.41" />
               <path d="m19.07 4.93-1.41 1.41" />
             </svg>
+          </button>
+
+          <button
+            @click="showPerksModal = true; fetchPerks()"
+            title="AI 独立额度 & 羊毛雷达"
+            class="relative h-7 w-7 sm:h-8 sm:w-8 lg-icon-bare"
+          >
+            <svg
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 3l1.9 5.1 5.1 1.9-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
+              <path d="M19 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+            </svg>
+            <span
+              v-if="perksUnreadCount > 0"
+              class="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[#ef4444] text-white text-[9px] font-bold flex items-center justify-center leading-none"
+            >
+              {{ perksUnreadCount }}
+            </span>
           </button>
 
           <button
@@ -3197,6 +3321,114 @@ onBeforeUnmount(() => {
           >
             {{ manualSaving ? '保存中...' : '保存记录' }}
           </button>
+        </div>
+      </div>
+    </div>
+    </Transition>
+
+    <!-- 弹窗 4.5：AI 独立额度 & 薅羊毛雷达（三端共享） -->
+    <Transition name="lg-modal">
+      <div v-if="showPerksModal" @click.self="showPerksModal = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
+      <div class="agy-modal w-full max-w-lg p-5 max-h-[88vh] overflow-y-auto">
+        <div class="flex items-start justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-base font-semibold tracking-tight text-main">AI 独立额度 & 羊毛雷达</h2>
+            <p class="text-[11px] text-muted mt-0.5">
+              同步至 Wind + Wind Core (大肥鱼/空) + Lumi AI · 专盯独立额度池与免费白嫖
+            </p>
+          </div>
+          <button @click="showPerksModal = false" class="h-7 w-7 lg-icon-bare text-xs shrink-0">✕</button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-1 flex-wrap">
+            <button
+              v-for="f in [
+                { k: 'all', l: '全部' },
+                { k: 'independent_quota', l: '独立额度' },
+                { k: 'free_tier', l: '限时白嫖' },
+                { k: 'member_perk', l: '会员权益' },
+                { k: 'release_radar', l: '版本雷达' },
+              ]"
+              :key="f.k"
+              @click="perksFilter = f.k as any"
+              :class="['h-6 px-2.5 rounded-full text-[11px] transition', perksFilter === f.k ? 'agy-btn-primary' : 'agy-seg text-sub hover:text-main']"
+            >
+              {{ f.l }}
+            </button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button
+              @click="showAddPerkForm = !showAddPerkForm"
+              class="h-6 px-2.5 rounded-full text-[11px] agy-seg text-main hover:opacity-90"
+            >
+              + 记一条
+            </button>
+            <button
+              @click="scanPerksNow"
+              :disabled="perksScanning"
+              class="h-6 px-2.5 rounded-full text-[11px] agy-btn-primary disabled:opacity-50"
+            >
+              {{ perksScanning ? '巡检中...' : '立即巡检' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="perksPiOAuth?.connected" class="agy-subcard px-3 py-2 mb-3 text-[11px] flex items-center justify-between gap-2">
+          <span class="text-main">Pi · Google AI Ultra OAuth 授权状态</span>
+          <span :class="perksPiOAuth.needs_relogin_soon ? 'text-[#ef4444] font-semibold' : 'text-jade font-medium'">
+            {{ perksPiOAuth.days_left !== null ? `距 7 天续签约剩 ${perksPiOAuth.days_left} 天` : '已连接' }}
+          </span>
+        </div>
+
+        <div v-if="showAddPerkForm" class="agy-subcard p-3 mb-3 space-y-2 text-xs">
+          <input v-model="newPerkTitle" placeholder="标题，如：XX 开放免费 Claude / Gemini 独立额度" class="w-full rounded-xl agy-input px-3 py-1.5 text-xs text-main" />
+          <div class="grid grid-cols-2 gap-2">
+            <input v-model="newPerkVendor" placeholder="厂商 / 来源" class="w-full rounded-xl agy-input px-3 py-1.5 text-xs text-main" />
+            <select v-model="newPerkCategory" class="w-full rounded-xl agy-input px-2.5 py-1.5 text-xs text-main">
+              <option value="independent_quota">独立额度</option>
+              <option value="free_tier">限时白嫖</option>
+              <option value="member_perk">会员权益</option>
+              <option value="release_radar">版本雷达</option>
+            </select>
+          </div>
+          <input v-model="newPerkSummary" placeholder="简介：独立池 / 不扣 AGY / 额度说明" class="w-full rounded-xl agy-input px-3 py-1.5 text-xs text-main" />
+          <input v-model="newPerkHowTo" placeholder="接入/领取步骤（选填）" class="w-full rounded-xl agy-input px-3 py-1.5 text-xs text-main" />
+          <input v-model="newPerkUrl" placeholder="官方链接 URL（选填）" class="w-full rounded-xl agy-input px-3 py-1.5 text-xs text-main" />
+          <button @click="submitNewPerk" :disabled="newPerkSaving" class="w-full py-2 rounded-full agy-btn-primary text-xs disabled:opacity-50">
+            {{ newPerkSaving ? '保存中...' : '保存并同步到全端' }}
+          </button>
+        </div>
+
+        <div class="space-y-2.5">
+          <div v-for="item in filteredPerks" :key="item.id" class="agy-subcard p-3 space-y-1.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span v-if="item.status === 'unread'" class="w-1.5 h-1.5 rounded-full bg-[#ef4444] shrink-0" />
+                  <span class="text-xs font-semibold text-main">{{ item.title }}</span>
+                  <span v-if="item.is_independent" class="px-1.5 py-0.5 rounded-full text-[9.5px] agy-badge-jade">独立额度</span>
+                </div>
+                <div class="text-[10.5px] text-muted mt-0.5">{{ item.vendor }}</div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] agy-seg text-sub shrink-0">
+                {{ item.status === 'unread' ? '新发现' : item.status === 'active' ? '使用中' : '已领' }}
+              </span>
+            </div>
+            <p class="text-[11.5px] text-sub leading-relaxed">{{ item.summary }}</p>
+            <p v-if="item.how_to_use" class="text-[11px] text-muted leading-relaxed">接入：{{ item.how_to_use }}</p>
+            <div class="flex items-center justify-between gap-2 pt-1">
+              <div class="flex items-center gap-1 flex-wrap">
+                <span v-for="t in item.tags" :key="t" class="px-1.5 py-0.5 rounded-full text-[9.5px] agy-seg text-muted">{{ t }}</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <a v-if="item.url" :href="item.url" target="_blank" rel="noopener noreferrer" class="h-6 px-2 rounded-full agy-seg text-[10.5px] text-main inline-flex items-center">查看</a>
+                <button v-if="item.status !== 'claimed' && item.status !== 'active'" @click="setPerkStatus(item.id, 'active')" class="h-6 px-2 rounded-full agy-btn-primary text-[10.5px]">标记已用</button>
+                <button @click="setPerkStatus(item.id, 'dismissed')" class="h-6 px-2 rounded-full agy-seg text-[10.5px] text-muted hover:text-main">忽略</button>
+              </div>
+            </div>
+          </div>
+          <p v-if="filteredPerks.length === 0" class="py-6 text-center text-xs text-muted">当前分类暂无情报，点「立即巡检」扫描最新活动</p>
         </div>
       </div>
     </div>
