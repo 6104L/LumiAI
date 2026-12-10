@@ -71,7 +71,7 @@ const showImportModal = ref(false);
 const showTierModal = ref(false);
 const showTabManager = ref(false);
 const showCnPlatforms = ref(false);
-const showAllCnSummary = ref(false);
+const showUnusedSummaryPlatforms = ref(false);
 const quotaWindow = ref<'weekly' | '5h'>('weekly');
 const familyTab = ref<'members' | 'connectors' | 'alerts'>('members');
 const selectedDay = ref<HeatmapDay | null>(null);
@@ -218,19 +218,33 @@ async function saveTabsConfig() {
   showTabManager.value = false;
 }
 
-const visibleSummaryPlatforms = computed(() => {
+function isPlatformUsed(p: { total_tokens: number; cost_usd: number; event_count?: number }): boolean {
+  return p.total_tokens > 0 || p.cost_usd > 0 || (p.event_count ?? 0) > 0;
+}
+
+const sortedSummaryPlatforms = computed(() => {
   const list = data.value?.platforms || [];
   const orderIndex = new Map(tabsConfig.value.order.map((k, i) => [k, i]));
-  const sorted = [...list].sort((a, b) => (orderIndex.get(a.platform) ?? 99) - (orderIndex.get(b.platform) ?? 99));
-  const pinnedSet = new Set(tabsConfig.value.pinned);
-  if (showAllCnSummary.value) return sorted;
-  return sorted.filter((p) => pinnedSet.has(p.platform) || p.total_tokens > 0);
+  return [...list].sort((a, b) => {
+    const aUsed = isPlatformUsed(a) ? 1 : 0;
+    const bUsed = isPlatformUsed(b) ? 1 : 0;
+    if (aUsed !== bUsed) return bUsed - aUsed;
+    if (aUsed && bUsed) {
+      if (b.total_tokens !== a.total_tokens) return b.total_tokens - a.total_tokens;
+      if (b.cost_usd !== a.cost_usd) return b.cost_usd - a.cost_usd;
+    }
+    return (orderIndex.get(a.platform) ?? 99) - (orderIndex.get(b.platform) ?? 99);
+  });
 });
 
-const hiddenCnSummaryCount = computed(() => {
+const visibleSummaryPlatforms = computed(() => {
+  if (showUnusedSummaryPlatforms.value) return sortedSummaryPlatforms.value;
+  return sortedSummaryPlatforms.value.filter((p) => isPlatformUsed(p));
+});
+
+const hiddenUnusedSummaryCount = computed(() => {
   const list = data.value?.platforms || [];
-  const pinnedSet = new Set(tabsConfig.value.pinned);
-  return list.filter((p) => !pinnedSet.has(p.platform) && p.total_tokens <= 0).length;
+  return list.filter((p) => !isPlatformUsed(p)).length;
 });
 
 const currentPlatformProvenance = computed(() => {
@@ -2180,29 +2194,44 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <!-- 1C. 全部平台视角：常用平台 + 可折叠国模分布卡片 -->
+          <!-- 1C. 全部平台视角：默认仅展示有使用记录的平台，其余全部折叠收起 -->
           <section v-if="platform === 'all'" class="agy-card p-3.5 sm:p-4">
             <div class="flex items-center justify-between gap-2 mb-3">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-semibold tracking-tight text-main">各平台分布</span>
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-sm font-semibold tracking-tight text-main shrink-0">各平台分布</span>
                 <button
-                  v-if="hiddenCnSummaryCount > 0"
-                  @click="showAllCnSummary = !showAllCnSummary"
-                  class="h-6 px-2.5 rounded-full text-[10px] agy-seg text-sub hover:text-main transition"
+                  v-if="hiddenUnusedSummaryCount > 0"
+                  @click="showUnusedSummaryPlatforms = !showUnusedSummaryPlatforms"
+                  class="h-6 px-2.5 rounded-full text-[10px] agy-seg text-sub hover:text-main transition whitespace-nowrap shrink-0"
                 >
-                  {{ showAllCnSummary ? '收起无用量国模 ▴' : `展开 ${hiddenCnSummaryCount} 个国模 ▾` }}
+                  {{ showUnusedSummaryPlatforms ? '收起未用平台 ▴' : `展开 ${hiddenUnusedSummaryCount} 个未用 ▾` }}
                 </button>
               </div>
-              <button @click="openManualModal('chatgpt')" class="h-[26px] px-3 rounded-full agy-btn-primary text-[11px]">
+              <button @click="openManualModal('chatgpt')" class="h-[26px] px-3 rounded-full agy-btn-primary text-[11px] shrink-0">
                 + 快捷记一笔
               </button>
             </div>
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div
+              v-if="visibleSummaryPlatforms.length === 0"
+              class="py-4 text-center text-xs text-muted"
+            >
+              当前时间范围内暂无平台使用记录
+            </div>
+            <div
+              v-else
+              :class="[
+                'grid gap-2',
+                visibleSummaryPlatforms.length === 1 ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3',
+              ]"
+            >
               <div
                 v-for="pl in visibleSummaryPlatforms"
                 :key="pl.platform"
                 @click="platform = pl.platform"
-                class="agy-subcard p-2.5 sm:p-3 cursor-pointer transition"
+                :class="[
+                  'agy-subcard p-2.5 sm:p-3 cursor-pointer transition',
+                  !isPlatformUsed(pl) && 'opacity-65 hover:opacity-100',
+                ]"
               >
                 <div class="flex items-center justify-between text-[11px] mb-1">
                   <span class="flex items-center gap-1.5 font-medium text-main">
