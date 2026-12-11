@@ -502,6 +502,17 @@ export const DEFAULT_PRICING: Record<string, ModelPricing> = {
     cache_write_per_m: 1.0,
     output_per_m: 4.0,
   },
+  // Local cost estimate only. The Codex subscription quota comes from telemetry.
+  'gpt-6-3-astra': {
+    model_id: 'gpt-6-3-astra',
+    display_name: 'GPT-6.3 Astra',
+    provider: 'openai',
+    color: '#059669',
+    input_per_m: 8.0,
+    cache_read_per_m: 0.4,
+    cache_write_per_m: 0,
+    output_per_m: 40.0,
+  },
   'gpt-6-2-sol': {
     model_id: 'gpt-6-2-sol',
     display_name: 'GPT-6.2 Sol',
@@ -855,6 +866,9 @@ export function normalizeModel(rawModel: string, rawDisplay?: string): {
   }
 
   // OpenAI / Codex 系列按具体版本细分
+  if (/\bgpt[- ]6[.-]3[- ]astra\b/.test(s)) {
+    return { model_id: 'gpt-6-3-astra', display_name: 'GPT-6.3 Astra', provider: 'openai' };
+  }
   if (s.includes('gpt-6.2-sol') || s.includes('gpt-6-2-sol')) {
     return { model_id: 'gpt-6-2-sol', display_name: 'GPT-6.2 Sol', provider: 'openai' };
   }

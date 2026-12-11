@@ -40,8 +40,11 @@ function formatWeekdayShort(ymd: string): string {
 }
 
 const todayYmd = getLocalTodayYmd();
-const platform = ref<PlatformFilter>((localStorage.getItem('agy_platform') as PlatformFilter) || 'antigravity');
-const range = ref<RangeKey>((localStorage.getItem('agy_range') as RangeKey) || 'today');
+const launchParams = new URLSearchParams(location.search);
+const windRange = launchParams.get('windRange');
+const fromWind = windRange !== null && ['today', '7d', '30d', 'all'].includes(windRange);
+const platform = ref<PlatformFilter>(fromWind ? 'all' : (localStorage.getItem('agy_platform') as PlatformFilter) || 'all');
+const range = ref<RangeKey>(fromWind ? windRange as RangeKey : (localStorage.getItem('agy_range') as RangeKey) || 'today');
 const selectedDate = ref<string>(
   (() => {
     const saved = localStorage.getItem('agy_selected_date') || '';
