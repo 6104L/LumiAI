@@ -43,6 +43,89 @@ export function toConnectorView(row: ConnectorRow): ApiConnectorView {
   };
 }
 
+export interface OpenRouterFreeQuotaSnapshot {
+  used: number;
+  limit: number;
+  remaining: number;
+  remaining_pct: number;
+  is_free_tier: boolean;
+  balance_usd: number | null;
+  observed_at_ms: number;
+}
+
+export async function fetchOpenRouterFreeQuota(apiKey: string): Promise<OpenRouterFreeQuotaSnapshot | null> {
+  const key = (apiKey || '').trim();
+  if (!key) return null;
+  try {
+    const resp = await fetch('https://openrouter.ai/api/v1/key', {
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as any;
+    const d = json?.data;
+    if (!d) return null;
+    const daily = d.free_model_daily_requests;
+    const limit = Number(daily?.limit ?? (d.is_free_tier ? 50 : 1000)) || 50;
+    const used = Math.max(0, Number(daily?.used ?? 0) || 0);
+    const remaining = daily?.remaining != null
+      ? Math.max(0, Number(daily.remaining) || 0)
+      : Math.max(0, limit - used);
+    const remainingPct = limit > 0 ? Math.max(0, Math.min(100, Math.round((remaining / limit) * 1000) / 10)) : 100;
+    const bal = d.limit_remaining != null ? Number(d.limit_remaining) : null;
+    return {
+      used,
+      limit,
+      remaining,
+      remaining_pct: remainingPct,
+      is_free_tier: Boolean(d.is_free_tier),
+      balance_usd: bal != null && Number.isFinite(bal) ? bal : null,
+      observed_at_ms: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function getOrRefreshOpenRouterFreeQuota(
+  db: DbAdapter,
+  forceRefresh = false,
+): Promise<OpenRouterFreeQuotaSnapshot | null> {
+  const now = Date.now();
+  const cachedRow = await db
+    .first<{ value_json: string; updated_at_ms: number }>(
+      `SELECT value_json, updated_at_ms FROM app_settings WHERE key = 'openrouter_free_quota'`,
+    )
+    .catch(() => null);
+  let cached: OpenRouterFreeQuotaSnapshot | null = null;
+  if (cachedRow?.value_json) {
+    try {
+      cached = JSON.parse(cachedRow.value_json) as OpenRouterFreeQuotaSnapshot;
+    } catch {
+      cached = null;
+    }
+  }
+  if (!forceRefresh && cached && now - (cached.observed_at_ms || 0) < 120_000) {
+    return cached;
+  }
+  const conn = await db
+    .first<ConnectorRow>(
+      `SELECT * FROM api_connectors WHERE platform = 'openrouter' AND enabled = 1 ORDER BY created_at_ms DESC LIMIT 1`,
+    )
+    .catch(() => null);
+  if (!conn?.api_key) return cached;
+  const fresh = await fetchOpenRouterFreeQuota(conn.api_key);
+  if (!fresh) return cached;
+  await db
+    .run(
+      `INSERT INTO app_settings (key, value_json, updated_at_ms) VALUES ('openrouter_free_quota', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms`,
+      [JSON.stringify(fresh), now],
+    )
+    .catch(() => {});
+  return fresh;
+}
+
 async function fetchBalanceForConnector(row: ConnectorRow): Promise<{
   ok: boolean;
   balance?: number;
@@ -77,14 +160,27 @@ async function fetchBalanceForConnector(row: ConnectorRow): Promise<{
     }
 
     if (row.platform === 'openrouter') {
-      const resp = await fetch('https://openrouter.ai/api/v1/credits', {
-        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
-      });
-      if (!resp.ok) return { ok: false, error: `HTTP ${resp.status}` };
-      const json = (await resp.json()) as any;
-      const total = Number(json?.data?.total_credits ?? 0);
-      const used = Number(json?.data?.total_usage ?? 0);
-      return { ok: true, balance: Math.max(0, Math.round((total - used) * 10000) / 10000), currency: 'USD' };
+      // 优先查 /api/v1/key（同时覆盖免费日池与付费额度），再补查 /credits
+      const keySnap = await fetchOpenRouterFreeQuota(key);
+      let balance = keySnap?.balance_usd ?? 0;
+      try {
+        const resp = await fetch('https://openrouter.ai/api/v1/credits', {
+          headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (resp.ok) {
+          const json = (await resp.json()) as any;
+          const total = Number(json?.data?.total_credits ?? 0);
+          const used = Number(json?.data?.total_usage ?? 0);
+          balance = Math.max(0, Math.round((total - used) * 10000) / 10000);
+        }
+      } catch {
+        /* ignore credits fallback */
+      }
+      if (!keySnap && balance === 0) {
+        return { ok: false, error: '无法连接 OpenRouter API' };
+      }
+      return { ok: true, balance, currency: 'USD' };
     }
 
     if (row.platform === 'zhipu') {

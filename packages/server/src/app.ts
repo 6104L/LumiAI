@@ -12,6 +12,7 @@ import {
   toLocalDateString,
   type AlertConfig,
   type DashboardResponse,
+  type FreeQuotaPoolView,
   type HeatmapDay,
   type IngestUsageEvent,
   type MemberBreakdownSegment,
@@ -34,6 +35,7 @@ import { randomToken, sha256Hex, type DbAdapter } from './db.js';
 import {
   dispatchWebhookMessage,
   evaluateAndSendAlerts,
+  getOrRefreshOpenRouterFreeQuota,
   syncAllConnectors,
   syncSingleConnector,
   toConnectorView,
@@ -1174,6 +1176,108 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       connectorViews = cRows.map(toConnectorView);
     }
 
+    // 汇总「独立免费 / 薅羊毛额度池」（OpenRouter :free 实时日池 + Gemini Web Ultra 零耗外包 + Google $40 赠金）
+    const freePools: FreeQuotaPoolView[] = [];
+    try {
+      await ensurePerksTableAndSeed(db);
+      const perkData = await listPerks(db, cfg.getPiOAuthHealth?.());
+      const perkMap = new Map(perkData.items.map((it) => [it.id, it]));
+
+      // 1) OpenRouter :free 免费日池（实时走 /api/v1/key，UTC 00:00 / 北京 08:00 重置）
+      const orSnap = await getOrRefreshOpenRouterFreeQuota(db).catch(() => null);
+      const orPerk = perkMap.get('openrouter-free-models');
+      if (orSnap || (orPerk && orPerk.status !== 'dismissed')) {
+        const nextUtcMidnight = Date.UTC(
+          new Date(now).getUTCFullYear(),
+          new Date(now).getUTCMonth(),
+          new Date(now).getUTCDate() + 1,
+          0,
+          0,
+          0,
+        );
+        const resetLabel = `${formatResetCountdown(nextUtcMidnight, now, orSnap ? orSnap.remaining_pct : 100)} (北京 08:00)`;
+        if (orSnap) {
+          freePools.push({
+            id: 'openrouter_free',
+            label: 'OpenRouter :free 免费日池',
+            tag: '实时免费池 · 独立于 AGY',
+            unit: 'requests',
+            used: orSnap.used,
+            limit: orSnap.limit,
+            remaining: orSnap.remaining,
+            remaining_pct: orSnap.remaining_pct,
+            reset_label: resetLabel,
+            status_text: `${orSnap.remaining} / ${orSnap.limit} 次`,
+            accent: orSnap.remaining_pct > 25 ? '#10b981' : '#f59e0b',
+            source: 'live_api',
+            detail: 'openrouter/free · Nemotron 550B (1M)',
+            observed_at_ms: orSnap.observed_at_ms,
+          });
+        } else {
+          freePools.push({
+            id: 'openrouter_free',
+            label: 'OpenRouter :free 免费日池',
+            tag: '50 次/天 · 独立于 AGY',
+            unit: 'requests',
+            used: 0,
+            limit: 50,
+            remaining: 50,
+            remaining_pct: 100,
+            reset_label: resetLabel,
+            status_text: '待绑定 Key',
+            accent: '#10b981',
+            source: 'perk_active',
+            detail: '在「余额连接器」填 OpenRouter Key 即实时同步',
+            observed_at_ms: now,
+          });
+        }
+      }
+
+      // 2) Gemini Web Ultra 网页端零耗外包池
+      const gWebPerk = perkMap.get('gemini-web-ultra-delegate');
+      if (!gWebPerk || gWebPerk.status !== 'dismissed') {
+        freePools.push({
+          id: 'gemini_web_ultra',
+          label: 'Gemini Web Ultra 网页端',
+          tag: '零耗 AGY · 自动外包',
+          unit: 'status',
+          used: 0,
+          limit: 100,
+          remaining: 100,
+          remaining_pct: 100,
+          reset_label: '网页端 Ultra 独立额度',
+          status_text: '零耗就绪',
+          accent: '#38bdf8',
+          source: 'perk_active',
+          detail: '4 Neon 深度 / 4 Carbon 架构 / 联网搜索',
+          observed_at_ms: now,
+        });
+      }
+
+      // 3) Google AI Ultra 每月 $40 Cloud 赠金
+      const cloudPerk = perkMap.get('google-ultra-cloud-credits');
+      if (cloudPerk && cloudPerk.status !== 'dismissed') {
+        freePools.push({
+          id: 'google_cloud_credits',
+          label: 'Google Cloud 会员赠金',
+          tag: 'Ultra 权益 · 独立账单',
+          unit: 'usd',
+          used: 0,
+          limit: 40,
+          remaining: 40,
+          remaining_pct: 100,
+          reset_label: '每月 1 日自动刷新',
+          status_text: '$40 / 月',
+          accent: '#f59e0b',
+          source: 'perk_active',
+          detail: '可用于 Gemini API / AI Studio 独立抵扣',
+          observed_at_ms: now,
+        });
+      }
+    } catch {
+      /* ignore free_pools fallback */
+    }
+
     const resp: DashboardResponse = {
       updated_at_ms: now,
       platform,
@@ -1201,6 +1305,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
         gemini: gemini5hQuota,
         claude: claude5hQuota,
       },
+      free_pools: freePools,
       platform_tabs: platformTabsCfg,
       connectors: connectorViews,
       totals: {
@@ -1489,6 +1594,10 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       [row.id, row.platform, row.label, row.member_id, row.api_key, row.base_url, row.last_currency, now]
     );
     const syncRes = await syncSingleConnector(db, row, cfg.timezoneOffsetMinutes);
+    if (row.platform === 'openrouter') {
+      await getOrRefreshOpenRouterFreeQuota(db, true).catch(() => {});
+    }
+    invalidateCaches();
     const fresh = await db.first<ConnectorRow>(`SELECT * FROM api_connectors WHERE id = ?`, [id]);
     return c.json({ ok: true, connector: fresh ? toConnectorView(fresh) : toConnectorView(row), sync: syncRes });
   });
@@ -1498,6 +1607,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const cfg = getConfig(c);
     if (!isAdminRequest(c, cfg)) return c.json({ error: 'Admin key required' }, 403);
     await db.run(`DELETE FROM api_connectors WHERE id = ?`, [c.req.param('id')]);
+    invalidateCaches();
     return c.json({ ok: true });
   });
 
@@ -1506,7 +1616,9 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const cfg = getConfig(c);
     if (!isAdminRequest(c, cfg)) return c.json({ error: 'Admin key required' }, 403);
     const res = await syncAllConnectors(db, cfg.timezoneOffsetMinutes);
+    await getOrRefreshOpenRouterFreeQuota(db, true).catch(() => {});
     await evaluateAndSendAlerts(db, cfg.timezoneOffsetMinutes);
+    invalidateCaches();
     return c.json({ ok: true, ...res });
   });
 

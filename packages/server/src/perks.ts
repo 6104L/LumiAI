@@ -116,19 +116,19 @@ const CURATED_SEED_PERKS: Array<{
     priority: 92,
   },
   {
-    id: 'gemini-cli-code-assist',
-    title: 'Gemini CLI / Code Assist 个人免费独立额度',
-    vendor: 'Google Gemini CLI',
+    id: 'gemini-web-ultra-delegate',
+    title: 'Gemini Web Ultra 网页端零耗外包池',
+    vendor: 'Google Gemini Web',
     category: 'independent_quota',
     is_independent: true,
     summary:
-      '个人 Google 账号登录官方 Gemini CLI 可获得独立免费日/分钟额度（OAuth 直连，无需 API Key），不与 AGY 共享池子。',
+      '通过本机已登录的网页端 Gemini Ultra（4 Neon 深度 / 4 Carbon 代码 / 联网搜索）自动承接深度调研、长文汇总与架构评审，零耗 AGY 与 API 额度。',
     how_to_use:
-      '终端运行 npx @google/gemini-cli 登录个人 Google 账号即可白嫖独立额度，适合轻量脚本与终端检索。',
-    url: 'https://github.com/google-gemini/gemini-cli',
-    tags: ['独立免费池', '无需绑卡', '不扣AGY'],
-    status: 'unread',
-    priority: 86,
+      '已在 Wind Core 接入 gemini-web 协议与自动分流工具，无需额外 Key，不扣 AGY 额度。',
+    url: 'https://gemini.google.com',
+    tags: ['零耗AGY', '网页端Ultra', '已接入', '自动分流'],
+    status: 'active',
+    priority: 95,
   },
   {
     id: 'openrouter-free-models',
@@ -137,13 +137,13 @@ const CURATED_SEED_PERKS: Array<{
     category: 'free_tier',
     is_independent: true,
     summary:
-      'OpenRouter 提供多款带 :free 后缀的免费大模型（OpenAI 兼容接口），可作为 Wind Core / 备用工作台零成本兜底池。',
+      'OpenRouter 免费日池（50 次/天，UTC 00:00 重置），支持 openrouter/free 自动路由与 Nemotron 3 Ultra 550B (1M) 等 12 款零成本免费大模型，不扣 AGY。',
     how_to_use:
-      '在 openrouter.ai 生成免费 API Key，接入 Wind Core 的 OpenAI 兼容渠道，选用 :free 后缀模型即可。',
+      '已接入 Wind Core 与 Lumi AI 连接器，实时同步每日剩余次数。',
     url: 'https://openrouter.ai/models?max_price=0',
-    tags: ['零成本白嫖', '独立额度', 'OpenAI兼容'],
-    status: 'unread',
-    priority: 82,
+    tags: ['50次/天', '1M上下文', '已接入', '不扣AGY'],
+    status: 'active',
+    priority: 90,
   },
 ];
 

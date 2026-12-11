@@ -2257,6 +2257,50 @@ onBeforeUnmount(() => {
                 </span>
               </div>
             </div>
+
+            <!-- 独立免费 / 薅羊毛额度池（OpenRouter :free 实时日池 + Gemini Web 零耗外包 + Cloud $40 赠金） -->
+            <div v-if="data.free_pools && data.free_pools.length > 0" class="mt-2.5">
+              <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
+                <span class="text-[11px] font-medium text-sub">独立免费 / 薅羊毛额度池（不扣 AGY）</span>
+                <button
+                  @click="showPerksModal = true; loadPerks()"
+                  class="text-[11px] text-sub hover:text-main transition"
+                >
+                  羊毛雷达 ›
+                </button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div
+                  v-for="fp in data.free_pools"
+                  :key="fp.id"
+                  @click="showPerksModal = true; loadPerks()"
+                  class="agy-subcard p-2.5 cursor-pointer transition"
+                >
+                  <div class="flex items-center justify-between gap-2 mb-1.5">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: fp.accent }" />
+                      <span class="text-xs font-medium text-main truncate">{{ fp.label }}</span>
+                    </div>
+                    <span class="text-xs font-semibold tabular-nums text-main shrink-0">
+                      {{ fp.status_text }}
+                    </span>
+                  </div>
+                  <div class="h-1.5 w-full rounded-full agy-track overflow-hidden mb-1.5">
+                    <div
+                      class="h-full rounded-full transition-all duration-500"
+                      :style="{
+                        width: `${Math.max(3, fp.remaining_pct)}%`,
+                        backgroundColor: fp.accent,
+                      }"
+                    />
+                  </div>
+                  <div class="flex items-center justify-between gap-1.5 text-[10px] text-muted">
+                    <span class="truncate">{{ fp.reset_label }}</span>
+                    <span class="shrink-0">{{ fp.source === 'live_api' ? '实时' : '已接入' }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </section>
 
           <!-- 1A-PI. Pi 平台专属：Google AI Ultra 独立月度额度卡片 -->

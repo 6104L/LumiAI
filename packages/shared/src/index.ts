@@ -272,6 +272,23 @@ export interface DeepSeekBalanceView {
   observed_at_ms: number | null;
 }
 
+export interface FreeQuotaPoolView {
+  id: string;
+  label: string;
+  tag: string;
+  unit: 'requests' | 'usd' | 'status';
+  used: number;
+  limit: number;
+  remaining: number;
+  remaining_pct: number;
+  reset_label: string;
+  status_text: string;
+  accent: string;
+  source: 'live_api' | 'perk_active';
+  detail?: string;
+  observed_at_ms: number;
+}
+
 export interface DashboardResponse {
   updated_at_ms: number;
   platform: PlatformFilter;
@@ -295,6 +312,7 @@ export interface DashboardResponse {
     gemini: PoolQuotaView;
     claude: PoolQuotaView;
   };
+  free_pools?: FreeQuotaPoolView[];
   platform_tabs?: PlatformTabsConfig;
   connectors?: ApiConnectorView[];
   totals: {
