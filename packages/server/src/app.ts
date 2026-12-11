@@ -376,15 +376,20 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     }
 
     let quotaSaved = 0;
-    const validPools = new Set<QuotaPoolKey>(['gemini', 'claude', 'gemini_5h', 'claude_5h', 'pi_gemini']);
+    const validPools = new Set<QuotaPoolKey>(['gemini', 'claude', 'gemini_5h', 'claude_5h', 'pi_gemini', 'codex', 'codex_5h']);
     for (const q of quotas) {
       if (!q || !validPools.has(q.pool)) continue;
+      const codex = q.pool === 'codex' || q.pool === 'codex_5h';
+      if (codex && (!Number.isFinite(q.remaining_pct) || q.remaining_pct < 0 || q.remaining_pct > 100 ||
+          !Number.isSafeInteger(q.reset_at_ms) || Number(q.reset_at_ms) <= now ||
+          !Number.isSafeInteger(q.observed_at_ms) || Number(q.observed_at_ms) > now + 60000)) continue;
       const pct = Math.max(0, Math.min(100, Number(q.remaining_pct)));
       const latest = await db.first<{ remaining_pct: number; reset_at_ms: number | null; observed_at_ms: number; weekly_budget_usd: number }>(
         'SELECT remaining_pct, reset_at_ms, observed_at_ms, weekly_budget_usd FROM quota_snapshots WHERE pool = ? ORDER BY observed_at_ms DESC LIMIT 1',
         [q.pool]
       );
-      const sameReading =
+      if (codex && latest && Number(latest.observed_at_ms) >= Number(q.observed_at_ms)) continue;
+      const sameReading = !codex &&
         latest &&
         Math.abs(Number(latest.remaining_pct) - pct) < 0.05 &&
         Number(latest.reset_at_ms || 0) === Number(q.reset_at_ms || 0) &&
@@ -398,7 +403,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
             q.pool,
             q.source || 'auto',
             pct,
-            Number(q.weekly_budget_usd || latest?.weekly_budget_usd || defaultBudget),
+            codex ? 0 : Number(q.weekly_budget_usd || latest?.weekly_budget_usd || defaultBudget),
             q.reset_at_ms ?? null,
             q.observed_at_ms || now,
             q.note || '自动采集',
@@ -1278,6 +1283,19 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       /* ignore free_pools fallback */
     }
 
+    // Both windows must belong to the same account read, even when a plan drops one.
+    const windows = await db.all<{pool: 'codex' | 'codex_5h'; remaining_pct: number; reset_at_ms: number; observed_at_ms: number}>(
+      `SELECT pool, remaining_pct, reset_at_ms, observed_at_ms FROM quota_snapshots
+       WHERE pool IN ('codex','codex_5h') AND observed_at_ms = (
+         SELECT MAX(observed_at_ms) FROM quota_snapshots WHERE pool IN ('codex','codex_5h')
+       ) AND reset_at_ms > ?`, [now]);
+    function codexView(pool: 'codex' | 'codex_5h'): PoolQuotaView | undefined {
+      const row = windows.find(w => w.pool === pool);
+      if (!row) return undefined;
+      return { ...row, label: 'Codex', source: 'auto', window_label: pool === 'codex' ? '每周' : '5 小时',
+        reset_label: formatResetCountdown(row.reset_at_ms, now, row.remaining_pct),
+        weekly_budget_usd: 0, spent_since_snapshot_usd: 0 };
+    }
     const resp: DashboardResponse = {
       updated_at_ms: now,
       platform,
@@ -1297,11 +1315,13 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
         observed_at_ms: dsBalRow?.observed_at_ms ? Number(dsBalRow.observed_at_ms) : null,
       },
       quotas: {
+        codex: codexView('codex'),
         gemini: geminiQuota,
         claude: claudeQuota,
         pi_gemini: piGeminiQuota,
       },
       quotas_5h: {
+        codex: codexView('codex_5h'),
         gemini: gemini5hQuota,
         claude: claude5hQuota,
       },

@@ -98,7 +98,7 @@ export interface IngestUsageEvent {
   source?: string;
 }
 
-export type QuotaPoolKey = 'gemini' | 'claude' | 'gemini_5h' | 'claude_5h' | 'pi_gemini';
+export type QuotaPoolKey = 'gemini' | 'claude' | 'gemini_5h' | 'claude_5h' | 'pi_gemini' | 'codex' | 'codex_5h';
 export type ProvenanceTag = 'official_live' | 'local_exact' | 'api_balance' | 'estimated_import' | 'manual' | 'none';
 
 export type AiPerkCategory = 'independent_quota' | 'free_tier' | 'member_perk' | 'release_radar';
@@ -304,11 +304,13 @@ export interface DashboardResponse {
   };
   deepseek_balance?: DeepSeekBalanceView;
   quotas: {
+    codex?: PoolQuotaView;
     gemini: PoolQuotaView;
     claude: PoolQuotaView;
     pi_gemini?: PoolQuotaView;
   };
   quotas_5h?: {
+    codex?: PoolQuotaView;
     gemini: PoolQuotaView;
     claude: PoolQuotaView;
   };

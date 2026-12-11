@@ -277,6 +277,12 @@ const currentPlatformProvenance = computed(() => {
     : null;
 });
 
+const codexQuotas = computed(() => {
+  const dashboard = data.value;
+  if (!dashboard) return [];
+  return [dashboard.quotas.codex, dashboard.quotas_5h?.codex].filter(q => q !== undefined);
+});
+
 const activeQuotaPair = computed(() => {
   if (!data.value) return [];
   if (quotaWindow.value === '5h' && data.value.quotas_5h) {
@@ -2144,164 +2150,98 @@ onBeforeUnmount(() => {
       <div v-if="data" class="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
         <!-- 左列 -->
         <div class="lg:col-span-7 flex flex-col gap-3.5">
-          <!-- 1A. Antigravity 专属：本周 & 5 小时双窗口剩余配额池 + 耗尽预测 -->
-          <section v-if="platform === 'antigravity' || platform === 'all'" class="agy-card p-3.5 sm:p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-semibold tracking-tight text-main">
-                  Antigravity {{ quotaWindow === '5h' ? '5 小时窗口' : '本周剩余' }}
-                </span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium agy-badge-jade">
-                  {{ data.quotas.gemini.source === 'auto' || data.quotas.claude.source === 'auto' ? '官方实时' : '智能估算' }}
-                </span>
+          <div v-if="['all', 'codex', 'antigravity'].includes(platform)" class="agy-card quota-sheet">
+            <section v-if="platform !== 'antigravity'" aria-label="Codex 额度" class="quota-block">
+              <div v-if="!codexQuotas.length" class="quota-line">
+                <h2>Codex</h2><span class="quota-note">等待同步额度</span>
               </div>
-              <div class="flex items-center gap-1.5">
-                <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-[10px] sm:text-[11px] lg-slider-track">
-                  <span
-                    class="lg-slider-thumb"
-                    :style="{
-                      width: 'calc((100% - 6px) / 2)',
-                      transform: `translateX(${quotaWindow === 'weekly' ? '0%' : '100%'})`,
-                    }"
-                  />
-                  <button
-                    @click="quotaWindow = 'weekly'"
-                    :class="['relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap', quotaWindow === 'weekly' ? 'lg-seg-active' : 'text-sub hover:text-main']"
-                  >
-                    本周
-                  </button>
-                  <button
-                    @click="quotaWindow = '5h'"
-                    :class="['relative z-10 px-2.5 py-0.5 rounded-full transition-colors whitespace-nowrap', quotaWindow === '5h' ? 'lg-seg-active' : 'text-sub hover:text-main']"
-                  >
-                    5小时
-                  </button>
+              <div v-for="q in codexQuotas" :key="q.pool" class="quota-meter">
+                <div class="quota-line">
+                  <h2>Codex <span class="quota-tag">{{ q.pool === 'codex' ? '本周剩余' : '5 小时剩余' }}</span></h2>
+                  <strong>{{ Number(q.remaining_pct.toFixed(1)) }}%</strong>
                 </div>
-                <button
-                  @click="openCalibrate('gemini')"
-                  class="h-[26px] px-2.5 rounded-full text-[11px] agy-seg text-sub hover:text-main active:scale-95 transition"
-                >
-                  校准
-                </button>
+                <div class="quota-track agy-track"><span :style="{ width: q.remaining_pct + '%' }" :class="{ low: q.remaining_pct <= 20 }" /></div>
+                <div class="quota-line quota-note">
+                  <span v-if="q.reset_at_ms">{{ new Date(q.reset_at_ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }} 重置 · {{ q.reset_label.replace(' 后重置', ' 后').replace('d ', '天 ').replace('h ', '小时 ').replace('m ', '分 ') }}</span>
+                  <span v-if="q.observed_at_ms">{{ new Date(q.observed_at_ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }} 更新</span>
+                </div>
               </div>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2.5">
-              <div
-                v-for="q in activeQuotaPair"
-                :key="q.pool"
-                @click="openCalibrate(q.pool.startsWith('claude') ? 'claude' : 'gemini')"
-                class="agy-subcard p-3 cursor-pointer transition"
-              >
-                <div class="flex items-center justify-between mb-2">
-                  <div class="flex items-center gap-1.5 text-xs font-medium text-main">
+            </section>
+            <section v-if="platform !== 'codex'" aria-label="Antigravity 额度" class="quota-block">
+              <div class="quota-line quota-heading">
+                <h2>Antigravity <span class="quota-source">{{ activeQuotaPair.some(q => q.source === 'auto') ? '官方实时' : '智能估算' }}</span></h2>
+                <div class="flex items-center gap-1">
+                  <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-xs lg-slider-track">
                     <span
-                      class="w-1.5 h-1.5 rounded-full"
-                      :class="q.pool.startsWith('gemini') ? 'bg-[#10a37f]' : 'bg-[#d9912a]'"
-                    />
-                    {{ q.label }}
-                  </div>
-                  <span class="text-sm font-semibold tabular-nums text-main">
-                    {{ q.remaining_pct.toFixed(1).replace(/\.0$/, '') }}%
-                  </span>
-                </div>
-                <div class="h-1.5 w-full rounded-full agy-track overflow-hidden mb-2">
-                  <div
-                    class="h-full rounded-full transition-all duration-500"
-                    :style="{
-                      width: `${Math.max(2, q.remaining_pct)}%`,
-                      backgroundColor: q.remaining_pct > 25 ? '#10a37f' : '#e5484d',
-                    }"
-                  />
-                </div>
-                <div class="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-muted">
-                  <span class="truncate">{{ q.reset_label }}</span>
-                  <span v-if="q.estimated_hours_left" class="shrink-0 tabular-nums text-jade font-medium">
-                    约撑 {{ q.estimated_hours_left >= 24 ? `${Math.round(q.estimated_hours_left / 24)}天` : `${q.estimated_hours_left}h` }}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Pi Google AI Ultra 独立第三方月度池（与 AGY 双窗口完全独立） -->
-            <div
-              v-if="data.quotas.pi_gemini"
-              @click="openCalibrate('pi_gemini')"
-              class="agy-subcard p-3 mt-2.5 cursor-pointer transition"
-            >
-              <div class="flex items-center justify-between mb-2">
-                <div class="flex items-center gap-1.5 text-xs font-medium text-main">
-                  <span class="w-1.5 h-1.5 rounded-full bg-[#8b5cf6]" />
-                  <span>{{ data.quotas.pi_gemini.label }}</span>
-                  <span class="px-1.5 py-0.5 rounded-full text-[9.5px] agy-seg text-sub font-normal">
-                    {{ data.quotas.pi_gemini.window_label || '月度池' }} · 独立于 AGY
-                  </span>
-                </div>
-                <span class="text-sm font-semibold tabular-nums text-main">
-                  {{ data.quotas.pi_gemini.remaining_pct.toFixed(1).replace(/\.0$/, '') }}%
-                </span>
-              </div>
-              <div class="h-1.5 w-full rounded-full agy-track overflow-hidden mb-2">
-                <div
-                  class="h-full rounded-full transition-all duration-500"
-                  :style="{
-                    width: `${Math.max(2, data.quotas.pi_gemini.remaining_pct)}%`,
-                    backgroundColor: data.quotas.pi_gemini.remaining_pct > 25 ? '#8b5cf6' : '#e5484d',
-                  }"
-                />
-              </div>
-              <div class="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] text-muted">
-                <span class="truncate">{{ data.quotas.pi_gemini.reset_label }}</span>
-                <span class="shrink-0 tabular-nums">
-                  参考月池 ${{ data.quotas.pi_gemini.weekly_budget_usd }} · {{ data.quotas.pi_gemini.source === 'auto' ? '429校准' : data.quotas.pi_gemini.source === 'manual' ? '手动校准' : '按Token估算' }}
-                </span>
-              </div>
-            </div>
-
-            <!-- 独立免费 / 薅羊毛额度池（OpenRouter :free 实时日池 + Gemini Web 零耗外包 + Cloud $40 赠金） -->
-            <div v-if="data.free_pools && data.free_pools.length > 0" class="mt-2.5">
-              <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
-                <span class="text-[11px] font-medium text-sub">独立免费 / 薅羊毛额度池（不扣 AGY）</span>
-                <button
-                  @click="showPerksModal = true; loadPerks()"
-                  class="text-[11px] text-sub hover:text-main transition"
-                >
-                  羊毛雷达 ›
-                </button>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div
-                  v-for="fp in data.free_pools"
-                  :key="fp.id"
-                  @click="showPerksModal = true; loadPerks()"
-                  class="agy-subcard p-2.5 cursor-pointer transition"
-                >
-                  <div class="flex items-center justify-between gap-2 mb-1.5">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ backgroundColor: fp.accent }" />
-                      <span class="text-xs font-medium text-main truncate">{{ fp.label }}</span>
-                    </div>
-                    <span class="text-xs font-semibold tabular-nums text-main shrink-0">
-                      {{ fp.status_text }}
-                    </span>
-                  </div>
-                  <div class="h-1.5 w-full rounded-full agy-track overflow-hidden mb-1.5">
-                    <div
-                      class="h-full rounded-full transition-all duration-500"
+                      class="lg-slider-thumb"
                       :style="{
-                        width: `${Math.max(3, fp.remaining_pct)}%`,
-                        backgroundColor: fp.accent,
+                        width: 'calc((100% - 6px) / 2)',
+                        transform: `translateX(${quotaWindow === 'weekly' ? '0%' : '100%'})`,
                       }"
                     />
+                    <button
+                      :aria-pressed="quotaWindow === 'weekly'"
+                      @click="quotaWindow = 'weekly'"
+                      :class="['relative z-10 px-2 py-1 rounded-full transition-colors whitespace-nowrap', quotaWindow === 'weekly' ? 'lg-seg-active' : 'text-sub hover:text-main']"
+                    >
+                      本周
+                    </button>
+                    <button
+                      :aria-pressed="quotaWindow === '5h'"
+                      @click="quotaWindow = '5h'"
+                      :class="['relative z-10 px-2 py-1 rounded-full transition-colors whitespace-nowrap', quotaWindow === '5h' ? 'lg-seg-active' : 'text-sub hover:text-main']"
+                    >
+                      5小时
+                    </button>
                   </div>
-                  <div class="flex items-center justify-between gap-1.5 text-[10px] text-muted">
-                    <span class="truncate">{{ fp.reset_label }}</span>
-                    <span class="shrink-0">{{ fp.source === 'live_api' ? '实时' : '已接入' }}</span>
-                  </div>
+                  <button
+                    @click="openCalibrate('gemini')"
+                    class="h-8 px-1.5 text-xs text-sub hover:text-main active:scale-95 transition"
+                  >
+                    校准
+                  </button>
                 </div>
               </div>
-            </div>
-          </section>
+              <div class="quota-pair">
+                <button v-for="q in activeQuotaPair" :key="q.pool" class="quota-meter"
+                  @click="openCalibrate(q.pool.startsWith('claude') ? 'claude' : 'gemini')">
+                  <span class="quota-line">
+                    <span>{{ q.label }}</span>
+                    <strong>{{ Number(q.remaining_pct.toFixed(1)) }}%</strong>
+                  </span>
+                  <span class="quota-track agy-track"><span :style="{width: q.remaining_pct + '%'}" :class="{low: q.remaining_pct <= 25}" /></span>
+                  <span class="quota-line quota-note">
+                    <span>{{ q.reset_label }}</span>
+                    <span v-if="q.estimated_hours_left" class="text-jade">约撑 {{ q.estimated_hours_left >= 24 ? Math.round(q.estimated_hours_left / 24) + '天' : Math.round(q.estimated_hours_left) + 'h' }}</span>
+                  </span>
+                </button>
+              </div>
+            </section>
+            <button v-if="platform !== 'codex' && data.quotas.pi_gemini" class="quota-block quota-meter" @click="openCalibrate('pi_gemini')">
+              <span class="quota-line">
+                <span class="font-semibold">{{ data.quotas.pi_gemini.label }} <span class="quota-tag">{{ data.quotas.pi_gemini.window_label || '月度池' }} · 独立于 AGY</span></span>
+                <strong>{{ Number(data.quotas.pi_gemini.remaining_pct.toFixed(1)) }}%</strong>
+              </span>
+              <span class="quota-track agy-track"><span :style="{width: data.quotas.pi_gemini.remaining_pct + '%'}" :class="{low: data.quotas.pi_gemini.remaining_pct <= 25}" /></span>
+              <span class="quota-line quota-note">
+                <span>{{ data.quotas.pi_gemini.reset_label }}</span>
+                <span>参考月池 ${{ data.quotas.pi_gemini.weekly_budget_usd }} · {{ data.quotas.pi_gemini.source === 'auto' ? '429校准' : data.quotas.pi_gemini.source === 'manual' ? '手动校准' : '按Token估算' }}</span>
+              </span>
+            </button>
+            <section v-if="platform !== 'codex' && data.free_pools?.length" class="quota-block quota-perks">
+              <div class="quota-line">
+                <h2>独立权益 <span class="quota-tag">不扣 AGY</span></h2>
+                <button class="text-xs text-sub h-8" @click="showPerksModal = true; fetchPerks()">羊毛雷达 ›</button>
+              </div>
+              <button v-for="fp in data.free_pools" :key="fp.id" class="quota-perk" @click="showPerksModal = true; fetchPerks()">
+                <span class="quota-dot" :style="{ background: fp.accent }" />
+                <span>{{ fp.label }}</span>
+                <span class="font-semibold text-right">{{ fp.status_text }}</span>
+                <span class="quota-note quota-detail">{{ fp.reset_label }}</span>
+                <span class="quota-note text-right">{{ fp.source === 'live_api' ? '实时' : '已接入' }}</span>
+              </button>
+            </section>
+          </div>
 
           <!-- 1A-PI. Pi 平台专属：Google AI Ultra 独立月度额度卡片 -->
           <section v-if="platform === 'pi' && data.quotas.pi_gemini" class="agy-card p-3.5 sm:p-4">

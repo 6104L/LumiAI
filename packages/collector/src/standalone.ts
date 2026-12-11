@@ -13,6 +13,7 @@ import {
   type QuotaInput,
 } from '@agy-monitor/shared';
 import { extractTimestampMsFromBlob, parseGenMetadata } from './protobuf.js';
+import { probeCodexQuota } from './codex-quota.js';
 import { scanCodexSessions } from './codex.js';
 import { scanDeepSeekHarnessSessions } from './dsh.js';
 import { scanClaudeCodeSessions } from './claude-code.js';
@@ -295,6 +296,7 @@ async function runCycle(cfg: CollectorConfig): Promise<void> {
 
   const allPending = [...queued, ...newlyCollected];
   const { quotas, detectedTier } = await probeCliQuotas();
+  quotas.push(...await probeCodexQuota());
   const needHeartbeat = Date.now() - lastHeartbeatMs >= 5 * 60_000;
   if (allPending.length === 0 && quotas.length === 0 && !needHeartbeat) return;
 

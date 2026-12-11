@@ -165,7 +165,7 @@ if (fs.existsSync(webDistDir)) {
   );
 }
 
-serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => {
+serve({ fetch: app.fetch, port, hostname: process.env.AGY_HOST || '0.0.0.0' }, () => {
   const ips = Object.values(os.networkInterfaces())
     .flat()
     .filter((i): i is os.NetworkInterfaceInfo => Boolean(i && i.family === 'IPv4' && !i.internal))
@@ -173,7 +173,7 @@ serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => {
 
   console.log(`\n[LumiAI] 服务已启动:`);
   console.log(`  电脑端访问: http://127.0.0.1:${port}`);
-  if (ips.length) {
+  if (ips.length && !process.env.AGY_HOST) {
     console.log(`  手机局域网: http://${ips[0]}:${port}  (同一 Wi-Fi 下浏览器打开即可添加到主屏幕)`);
   }
   console.log(`  本地数据库: ${dbPath}`);

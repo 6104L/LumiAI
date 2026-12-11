@@ -12,6 +12,7 @@ import {
   type QuotaInput,
 } from '@agy-monitor/shared';
 import { extractTimestampMsFromBlob, parseGenMetadata } from './protobuf.js';
+import { probeCodexQuota } from './codex-quota.js';
 import { scanCodexSessions } from './codex.js';
 import { scanDeepSeekHarnessSessions } from './dsh.js';
 import { scanClaudeCodeSessions } from './claude-code.js';
@@ -380,6 +381,7 @@ async function runCycle(cfg: CollectorConfig, fullRescan = false): Promise<void>
       // ignore if local LumiAI is not running
     }
   }
+  quotas.push(...await probeCodexQuota());
   const needHeartbeat = Date.now() - lastHeartbeatMs >= 15 * 60_000;
 
   if (allPending.length === 0 && quotas.length === 0 && !needHeartbeat) {
