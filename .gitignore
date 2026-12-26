@@ -27,3 +27,19 @@ packages/web/public/themes/*.jpeg
 .DS_Store
 Thumbs.db
 *.log
+
+# Local snapshots, test output and personal configuration
+*.sqlite*
+*.db.*
+*.bak
+*.har
+*.tgz
+*.zip
+*.pem
+*.key
+*.log.*
+*.local
+backups/
+playwright-report/
+test-results/
+packages/web/public/marks/

@@ -117,3 +117,9 @@ ADMIN_KEY=your_admin_key npm run start:local
 ## 📄 License
 
 [MIT](LICENSE)
+
+## Mobile usage dashboard
+
+The standalone mobile view uses Home, Statistics, Platforms and More. Tap a day for per-model details. Cache reads can be included or excluded. Price estimates are not payments. Missing provider quota and balance data stays unknown.
+
+The Node server enables detailed metering. The optional Grok reporting adapter only reads existing local billing tables. No personal data, browser automation or provider credentials are required to build this version. Set AGY_WIND_STATE_DIR explicitly when using a custom state location. See [third-party notices](NOTICE.md).

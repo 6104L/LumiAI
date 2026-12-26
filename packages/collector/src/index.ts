@@ -66,7 +66,6 @@ function getDataSources(): Array<{ name: string; dir: string }> {
     new Set(
       [
         process.env.AGY_WIND_STATE_DIR,
-        'D:\\WindData\\userdata',
         path.join(home, '.t3', 'userdata'),
       ].filter((v): v is string => Boolean(v && v.trim())),
     ),

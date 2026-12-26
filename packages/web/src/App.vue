@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import {renderMeter,type Meter} from './usageMeter';
+
+
+
+
+import Activity from './Activity.vue';
+import MobileHome from './MobileHome.vue';
+import GrokPanel from './GrokPanel.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { unzipSync } from 'fflate';
 import GlassSelect, { type GlassSelectOption } from './components/GlassSelect.vue';
@@ -23,8 +31,7 @@ import {
 } from '@agy-monitor/shared';
 
 function getLocalTodayYmd(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return new Date(Date.now()+28800000).toISOString().slice(0,10);
 }
 
 function shiftYmd(ymd: string, delta: number): string {
@@ -39,16 +46,18 @@ function formatWeekdayShort(ymd: string): string {
   return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][w] || '';
 }
 
-const todayYmd = getLocalTodayYmd();
+const todayYmd = ref(getLocalTodayYmd());
 const launchParams = new URLSearchParams(location.search);
 const windRange = launchParams.get('windRange');
 const fromWind = windRange !== null && ['today', '7d', '30d', 'all'].includes(windRange);
+const appLabel = fromWind ? 'Wind 用量' : 'LumiAI';
+if (fromWind) document.title = appLabel;
 const platform = ref<PlatformFilter>(fromWind ? 'all' : (localStorage.getItem('agy_platform') as PlatformFilter) || 'all');
 const range = ref<RangeKey>(fromWind ? windRange as RangeKey : (localStorage.getItem('agy_range') as RangeKey) || 'today');
 const selectedDate = ref<string>(
   (() => {
     const saved = localStorage.getItem('agy_selected_date') || '';
-    return /^\d{4}-\d{2}-\d{2}$/.test(saved) && saved <= todayYmd ? saved : todayYmd;
+    return /^\d{4}-\d{2}-\d{2}$/.test(saved) && saved <= todayYmd.value ? saved : todayYmd.value;
   })()
 );
 const heatmapView = ref<'heatmap' | 'daily'>(
@@ -69,6 +78,96 @@ const loading = ref(false);
 const dsSyncing = ref(false);
 const errorMsg = ref('');
 const data = ref<DashboardResponse | null>(null);
+const mobileQuery=window.matchMedia('(max-width: 680px)')
+const narrow=ref(mobileQuery.matches)
+const resizeMobile=()=>{narrow.value=mobileQuery.matches}
+onMounted(()=>mobileQuery.addEventListener('change',resizeMobile))
+onBeforeUnmount(()=>mobileQuery.removeEventListener('change',resizeMobile))
+const overview=ref(platform.value==='all'&&range.value==='today')
+const phonePanel=ref('')
+const primaryPage=ref('')
+const currentTab=computed(()=>primaryPage.value||(overview.value?'首页':'统计'))
+function switchTab(tab:string){
+ phonePanel.value=''
+ if(tab==='统计'){
+  primaryPage.value=''
+  if(!overview.value){calendarOpen.value=true;document.querySelector('.phoneStats')?.scrollTo(0,0);window.scrollTo(0,0);return}
+  viewStats('all','today')
+ }else{
+  primaryPage.value=tab==='首页'?'':tab
+  showOverview()
+  if(!primaryPage.value)document.querySelector('.lhome .wrap')?.scrollTo(0,0)
+ }
+}
+const calendarOpen=ref(range.value==='today'&&platform.value==='all')
+const phoneStats=computed(()=>homeAvailable.value&&!homeActive.value)
+const homeAvailable=computed(()=>!fromWind&&narrow.value)
+const homeActive=computed(()=>homeAvailable.value&&overview.value&&platform.value==='all'&&range.value==='today'&&selectedMember.value==='all'&&(data.value?.meter as Meter)?.version===2)
+const includeRead=ref(true)
+let initialModel:string|undefined
+function viewStats(p:PlatformFilter,r:RangeKey,date?:string,model?:string) {
+  primaryPage.value=''
+  calendarOpen.value=!model&&r==='today'&&p==='all'
+  initialModel=model
+  overview.value=false
+  if(date)selectedDate.value=date
+  platform.value=p;range.value=r
+  document.querySelector('.phoneStats')?.scrollTo(0,0);window.scrollTo(0,0)
+}
+function showOverview() {
+  phonePanel.value=''
+  selectedMember.value='all';platform.value='all';range.value='today';overview.value=true;document.querySelector('.phoneStats')?.scrollTo(0,0);window.scrollTo(0,0)
+}
+function mobileAction(action:string) {
+ if(action==='全部平台'||action==='更多'){switchTab(action);return}
+ switch(action){
+  case 'reload':void fetchDashboard();break
+  case 'family':void openFamilyCenter('members');break
+  case 'calibrate':if(data.value?.is_admin)openCalibrate();break
+  case 'manual':openManualModal('chatgpt');break
+  case 'import':openImportModal('gemini');break
+  case 'key':showKeyModal.value=true;break
+  case 'theme':theme.value=theme.value==='light'?'dark':'light';break
+  case 'unit':unit.value=unit.value==='cn'?'en':'cn';break
+  case 'tabs':showTabManager.value=true;break
+  case 'tier':openTierModal();break
+  case 'perks':showPerksModal.value=true;void fetchPerks();break
+ }
+}
+const meterHost=ref<HTMLElement>();
+const meterRegion=ref('auto');
+const calendarRows=ref<Meter['groups']>()
+const calendarFailed=ref(false)
+const retryCalendar=ref(0)
+watch([data,phoneStats,calendarOpen,retryCalendar],async([dashboard,phone,open],_,cleanup)=>{
+  calendarRows.value=undefined
+  calendarFailed.value=false
+  if(!phone||!open||!dashboard?.meter)return
+  const controller=new AbortController()
+  cleanup(()=>controller.abort())
+  try{
+    const params=new URLSearchParams({platform:dashboard.platform,member:dashboard.member_id||'all',range:'all',meter:'2',region:meterRegion.value})
+    let history=dashboard
+    if(dashboard.range!=='all'){
+      const r=await fetch('/api/dashboard?'+params,{headers:authHeaders(),cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(18000)])})
+      if(!r.ok)throw Error()
+      history=await r.json()
+    }
+    if(controller.signal.aborted)return
+    if(history.platform!==dashboard.platform||history.range!=='all'||history.member_id!==dashboard.member_id||history.is_admin!==dashboard.is_admin||(history.meter as Meter|undefined)?.version!==2)throw Error()
+    const groups=(history.meter as Meter).groups
+    if(!Array.isArray(groups))throw Error()
+    const current=(dashboard.meter as Meter).groups
+    calendarRows.value=dashboard.range==='today'?[...groups.filter(g=>g.day<todayYmd.value),...current]:groups
+  }catch{if(!controller.signal.aborted)calendarFailed.value=true}
+},{immediate:true})
+watch(meterRegion,()=>fetchDashboard());
+watch([meterHost,()=>data.value?.meter,unit,includeRead],([node,report])=>{
+  if(node&&report){
+    renderMeter(node,report as Meter,meterRegion.value,v=>{meterRegion.value=v},unit.value,includeRead.value,initialModel,v=>{includeRead.value=v})
+    initialModel=undefined
+  }
+},{flush:'post'});
 
 // 弹窗状态
 const showCalibrate = ref(false);
@@ -289,9 +388,10 @@ const codexQuotas = computed(() => {
 const activeQuotaPair = computed(() => {
   if (!data.value) return [];
   if (quotaWindow.value === '5h' && data.value.quotas_5h) {
-    return [data.value.quotas_5h.gemini, data.value.quotas_5h.claude];
+    return [data.value.quotas_5h.gemini, data.value.quotas_5h.claude].filter(Boolean);
   }
-  return [data.value.quotas.gemini, data.value.quotas.claude];
+  if(quotaWindow.value==='5h')return [];
+  return [data.value.quotas.gemini, data.value.quotas.claude].filter(Boolean);
 });
 
 // 通用 API 余额连接器表单（模块 A/B）
@@ -723,7 +823,15 @@ async function syncDeepSeekNow() {
   }
 }
 
+let dashboardRequest: AbortController | undefined;
+let lastQuery = '';
+let refreshTimer: number | undefined;
+
 async function fetchDashboard() {
+  dashboardRequest?.abort();
+  const request = new AbortController();
+  dashboardRequest = request;
+  todayYmd.value = getLocalTodayYmd();
   lastFetchAtMs = Date.now();
   loading.value = true;
   errorMsg.value = '';
@@ -731,19 +839,34 @@ async function fetchDashboard() {
     const qs = new URLSearchParams({
       platform: platform.value,
       range: range.value,
-      member: selectedMember.value,
+      member: selectedMember.value, meter:'2',region:meterRegion.value,
     });
     if (range.value === 'day' && selectedDate.value) {
       qs.set('date', selectedDate.value);
     }
-    const resp = await fetch(`/api/dashboard?${qs.toString()}`, { headers: authHeaders() });
+    const query = qs.toString();
+    // A region change reprices the same rows. Keep filter state and the open details panel.
+      qs.delete('region');
+      const selection = qs.toString();
+      if (selection !== lastQuery) {
+      data.value = null;
+      selectedDay.value = null;
+      lastQuery = selection;
+    }
+    const resp = await fetch(`/api/dashboard?${query}`, {
+      headers: authHeaders(), cache: 'no-store',
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+    });
+    if (request.signal.aborted) return;
     if (resp.status === 401) {
+      data.value = null;
       errorMsg.value = '需要访问密钥，请点击右上角钥匙图标输入。';
       showKeyModal.value = true;
       return;
     }
     if (!resp.ok) throw new Error(`请求失败 (${resp.status})`);
     const json = (await resp.json()) as DashboardResponse;
+    if (request.signal.aborted) return;
     data.value = json;
     if (json.platform_tabs && Array.isArray(json.platform_tabs.order) && json.platform_tabs.order.length > 0 && !localStorage.getItem('agy_platform_tabs')) {
       const mergedOrder = [
@@ -757,13 +880,27 @@ async function fetchDashboard() {
       };
     }
   } catch (e: any) {
-    errorMsg.value = e?.message || '无法连接服务';
+    if (!request.signal.aborted) errorMsg.value = (e?.message || '无法连接服务') + (data.value ? ' · 显示上次数据' : '');
   } finally {
-    loading.value = false;
+    if (request === dashboardRequest) {
+      loading.value = false;
+      window.clearTimeout(refreshTimer);
+      const resets = codexQuotas.value.map(q => q.reset_at_ms ?? 0).filter(t => t > Date.now());
+      refreshTimer = window.setTimeout(handleVisibilityChange,
+        Math.min(180_000, ...resets.map(t => t - Date.now() + 500)));
+    }
   }
 }
 
+const dayStatus=ref('')
+let dayRequest=0
+function chooseDate(day:HeatmapDay){
+ if(selectedDay.value?.date===day.date){selectedDay.value=null;dayRequest++;return}
+ void openDayDetail(day)
+}
 async function openDayDetail(day: HeatmapDay) {
+  const id=++dayRequest
+  dayStatus.value=day.total_tokens?'加载模型中…':'当日无用量记录'
   selectedDay.value = day;
   selectedDayModels.value = [];
   if (day.total_tokens <= 0) return;
@@ -772,10 +909,14 @@ async function openDayDetail(day: HeatmapDay) {
     const resp = await fetch(`/api/day/${day.date}?${qs.toString()}`, { headers: authHeaders() });
     if (resp.ok) {
       const json = await resp.json();
-      selectedDayModels.value = json.models || [];
-    }
+      if (json.date!==day.date)throw Error()
+      if (id===dayRequest && selectedDay.value?.date === day.date){
+        selectedDayModels.value=json.models||[]
+        dayStatus.value=selectedDayModels.value.length?'':'无模型明细'
+      }
+    }else throw Error()
   } catch {
-    // ignore
+    if(id===dayRequest)dayStatus.value='模型明细未同步'
   }
 }
 
@@ -952,7 +1093,7 @@ async function testAlertWebhook() {
 
 function buildOneLineInstallCmd(token: string): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  return `powershell -NoProfile -Command "$d=Join-Path $HOME '.agy-monitor'; New-Item -ItemType Directory -Force $d|Out-Null; @{serverUrl='${origin}';deviceToken='${token}';intervalSec=180;timezoneOffsetMinutes=480}|ConvertTo-Json|Set-Content -Encoding UTF8 (Join-Path $d 'config.json'); Write-Host 'LumiAI 配置已写入！请运行采集器启动后台同步。'"`;
+  return `powershell -NoProfile -Command "$d=Join-Path $HOME '.agy-monitor'; New-Item -ItemType Directory -Force $d|Out-Null; @{serverUrl='${origin}';deviceToken='${token}';intervalSec=180;timezoneOffsetMinutes=480}|ConvertTo-Json|Set-Content -Encoding UTF8 (Join-Path $d 'config.json'); Write-Host '${appLabel} 配置已写入！请运行采集器启动后台同步。'"`;
 }
 
 function estimateWebTokens(text: string): number {
@@ -1493,7 +1634,7 @@ const heatmapStartShort = computed(() => {
 
 const dailyUsageStats = computed(() => {
   const allDays = (data.value?.heatmap.days || [])
-    .filter((d) => d.date <= todayYmd)
+    .filter((d) => d.date <= todayYmd.value)
     .slice()
     .sort((a, b) => (a.date < b.date ? 1 : -1));
   const activeDays = allDays.filter((d) => d.total_tokens > 0 || d.cost_usd > 0);
@@ -1508,13 +1649,15 @@ const dailyUsageStats = computed(() => {
 });
 
 function stepSelectedDate(delta: number) {
-  const next = shiftYmd(selectedDate.value || todayYmd, delta);
-  if (next > todayYmd) return;
+  const next = shiftYmd(selectedDate.value || todayYmd.value, delta);
+  if (next > todayYmd.value) return;
   selectedDate.value = next;
 }
 
 function jumpToDayDashboard(ymd: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return;
+  calendarOpen.value=false
+  document.querySelector('.phoneStats')?.scrollTo(0,0);window.scrollTo(0,0);
   selectedDate.value = ymd;
   if (range.value !== 'day') {
     range.value = 'day';
@@ -1630,8 +1773,8 @@ function handleGlobalKeydown(e: KeyboardEvent) {
 }
 
 function handleVisibilityChange() {
-  if (document.visibilityState === 'visible' && Date.now() - lastFetchAtMs > 60_000 && !loading.value) {
-    lastFetchAtMs = Date.now();
+  if (document.visibilityState === 'visible' && !loading.value &&
+      (getLocalTodayYmd() !== todayYmd.value || Date.now() - lastFetchAtMs > 60_000 || codexQuotas.value.some(q => q.reset_at_ms && q.reset_at_ms <= Date.now()))) {
     fetchDashboard();
   }
 }
@@ -1737,6 +1880,9 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  dashboardRequest?.abort();
+  dashboardRequest = undefined;
+  window.clearTimeout(refreshTimer);
   window.removeEventListener('scroll', handleWindowScroll);
   window.removeEventListener('keydown', handleGlobalKeydown);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1745,7 +1891,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative min-h-screen bg-transparent text-main pb-14">
+  <div :class="['relative min-h-screen bg-transparent text-main',!homeActive && 'pb-14']">
     <!-- 雕塑级静态中性丝绸光影背景（零耗电动画，为高透液态玻璃提供真实折射层次） -->
     <div class="liquid-bg" aria-hidden="true">
       <div class="liquid-silk liquid-silk-1" />
@@ -1754,9 +1900,39 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 顶部滚动边缘渐隐层（Scroll Edge Effect） -->
-    <div :class="['lg-scroll-edge', isScrolled && 'is-scrolled']" aria-hidden="true" />
+    <div v-if="!phoneStats" :class="['lg-scroll-edge', isScrolled && 'is-scrolled']" aria-hidden="true" />
 
-    <div class="relative z-10 mx-auto max-w-[1180px] px-3 sm:px-6 pt-2.5 sm:pt-5">
+    <nav v-if="homeAvailable" class="dock mainDock" aria-label="主导航">
+ <button :aria-current="currentTab==='首页'?'page':undefined" @click="switchTab('首页')"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10H15v-7H9v7H3Z" fill="currentColor"/></svg>首页</button>
+ <button :aria-current="currentTab==='统计'?'page':undefined" @click="switchTab('统计')"><svg viewBox="0 0 24 24"><path d="M5 20v-8m7 8V4m7 16V9" stroke-width="3.7"/></svg>统计</button>
+ <button :aria-current="currentTab==='全部平台'?'page':undefined" @click="switchTab('全部平台')"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z"/></svg>平台</button>
+ <button :aria-current="currentTab==='更多'?'page':undefined" @click="switchTab('更多')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><path d="M8 12h.01M12 12h.01M16 12h.01" stroke-width="2.6"/></svg>更多{{perksUnreadCount?' · '+perksUnreadCount:''}}</button>
+</nav>
+    <MobileHome :page="primaryPage" v-if="homeActive && data" :data="data" :headers="authHeaders" :dark="theme==='dark'" :unit="unit" :unread="perksUnreadCount" :error="errorMsg" :loading="loading" :region="meterRegion" :order="tabsConfig.order" :include="includeRead" @action="mobileAction" @detail="viewStats" @toggle="includeRead=!includeRead"/>
+    <div v-else :class="{phoneStats}" class="relative z-10 mx-auto max-w-[1180px] px-3 sm:px-6 pt-2.5 sm:pt-5">
+      <div v-if="phoneStats" class="phTools">
+        <div class="phLine">
+          <strong>用量统计</strong>
+          <button aria-label="切换外观" @click="mobileAction('theme')">{{theme==='dark'?'☼':'☾'}}</button>
+          <button aria-label="刷新统计" @click="fetchDashboard">↻</button>
+        </div>
+        <div class="phFilters">
+          <button v-if="!calendarOpen" @click="calendarOpen=true">显示日历</button>
+          <button @click="phonePanel=phonePanel==='platform'?'':'platform'">{{platform==='all'?'全部平台':PLATFORM_META[platform].label}} ﹀</button>
+          <button v-if="data?.is_admin" @click="phonePanel=phonePanel==='member'?'':'member'">{{selectedMember==='all'?'全家庭组':data.members.find(m=>m.id===selectedMember)?.name||'成员'}} ﹀</button>
+
+        </div>
+        <div class="phList" v-if="phonePanel==='platform'">
+          <button @click="platform='all';phonePanel=''">全部平台</button>
+          <button v-for="k in tabsConfig.order" :key="k" @click="platform=k;phonePanel=''">{{PLATFORM_META[k]?.label}}</button>
+        </div>
+        <div class="phList" v-if="phonePanel==='member'&&data?.is_admin">
+          <button @click="selectedMember='all';phonePanel=''">全家庭组</button>
+          <button v-for="m in data.members" :key="m.id" @click="selectedMember=m.id;phonePanel=''">{{m.name}}</button>
+        </div>
+
+      </div>
+      <template v-else>
       <!-- 悬浮光学 Liquid Glass 顶部导航透镜 Dock -->
       <header
         @pointermove="handleGlassPointerMove"
@@ -1768,12 +1944,12 @@ onBeforeUnmount(() => {
         <div class="flex items-center gap-2 min-w-0">
           <img
             src="/icon-192.png?v=2"
-            alt="LumiAI"
+            :alt="appLabel"
             class="w-6 h-6 sm:w-[26px] sm:h-[26px] rounded-full shrink-0"
           />
           <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <h1 class="text-[15px] sm:text-[16px] font-semibold tracking-tight text-main shrink-0 leading-none">
-              LumiAI
+              {{ appLabel }}
             </h1>
             <button
               v-if="data?.plan"
@@ -2096,11 +2272,15 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      </template>
+          <button v-if="phoneStats && data?.meter && calendarOpen && !calendarRows" class="w-full py-4 text-sm" @click="retryCalendar++">{{calendarFailed?'历史未同步 · 点击重试':'正在读取使用日历…'}}</button>
+          <Activity v-if="phoneStats && data?.meter && calendarOpen && calendarRows" :groups="calendarRows" :include="includeRead" @toggle="includeRead=!includeRead" :days="data.heatmap.days" :today="todayYmd" :unit="unit" :daily="heatmapView==='daily'" :metric="modelMetric" :selected="selectedDay?.date" :models="selectedDayModels" :status="dayStatus" @choose="chooseDate" @jump="jumpToDayDashboard" @mode="heatmapView=$event?'daily':'heatmap'" @metric="modelMetric=$event" />
+        <div v-if="phoneStats" class="phRange"><button v-for="tab of RANGE_TABS" :key="tab.key" :aria-pressed="range===tab.key" @click="range=tab.key;phonePanel=''">{{tab.label}}</button></div>
       <!-- 按日选择器（仅在「按日」模式下弹性展开） -->
       <Transition name="lg-slide">
         <div
           v-if="range === 'day'"
-          class="flex flex-wrap items-center justify-between gap-2 agy-card px-3.5 py-2 mb-3"
+          class="pickerDay flex flex-wrap items-center justify-between gap-2 agy-card px-3.5 py-2 mb-3"
         >
           <div class="flex items-center gap-1.5">
             <button
@@ -2149,10 +2329,15 @@ onBeforeUnmount(() => {
         {{ errorMsg }}
       </div>
 
+
       <!-- 主内容区 -->
       <div v-if="data" class="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
         <!-- 左列 -->
         <div class="lg:col-span-7 flex flex-col gap-3.5">
+          <div v-if="platform==='grok'&&!data.grok" class="agy-card p-4 text-sm">Grok · 暂无官方周额度及账单读数。下方只统计已同步的用量记录。</div>
+
+          <div v-if="data.meter" ref="meterHost" :class="{phoneMeter:phoneStats}" class="min-w-0 text-main"></div>
+          <GrokPanel v-if="data.grok" :report="data.grok" :headers="authHeaders" :offline="Boolean(errorMsg)" />
           <div v-if="['all', 'codex', 'antigravity'].includes(platform)" class="agy-card quota-sheet">
             <section v-if="platform !== 'antigravity'" aria-label="Codex 额度" class="quota-block">
               <div v-if="!codexQuotas.length" class="quota-line">
@@ -2160,19 +2345,20 @@ onBeforeUnmount(() => {
               </div>
               <div v-for="q in codexQuotas" :key="q.pool" class="quota-meter">
                 <div class="quota-line">
-                  <h2>Codex <span class="quota-tag">{{ q.pool === 'codex' ? '本周剩余' : '5 小时剩余' }}</span></h2>
+                  <h2>Codex <span class="quota-tag">{{ q.pool === 'codex' ? '7 天剩余' : '5 小时剩余' }}</span></h2>
                   <strong>{{ Number(q.remaining_pct.toFixed(1)) }}%</strong>
                 </div>
                 <div class="quota-track agy-track"><span :style="{ width: q.remaining_pct + '%' }" :class="{ low: q.remaining_pct <= 20 }" /></div>
                 <div class="quota-line quota-note">
-                  <span v-if="q.reset_at_ms">{{ new Date(q.reset_at_ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }} 重置 · {{ q.reset_label.replace(' 后重置', ' 后').replace('d ', '天 ').replace('h ', '小时 ').replace('m ', '分 ') }}</span>
-                  <span v-if="q.observed_at_ms">{{ new Date(q.observed_at_ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }} 更新</span>
+                  <span v-if="q.reset_at_ms">{{ q.reset_label }}</span>
+                  <span v-if="q.observed_at_ms">{{ new Date(q.observed_at_ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }} 采集</span>
                 </div>
+                <div v-if="q.guidance" class="quota-guidance" :class="{ stale: q.stale }">{{ q.guidance }}</div>
               </div>
             </section>
             <section v-if="platform !== 'codex'" aria-label="Antigravity 额度" class="quota-block">
               <div class="quota-line quota-heading">
-                <h2>Antigravity <span class="quota-source">{{ activeQuotaPair.some(q => q.source === 'auto') ? '官方实时' : '智能估算' }}</span></h2>
+                <h2>Antigravity <span class="quota-source">{{ activeQuotaPair.length ? '官方读数' : '暂无读数' }}</span></h2>
                 <div class="flex items-center gap-1">
                   <div class="relative grid grid-cols-2 rounded-full agy-seg p-[3px] text-xs lg-slider-track">
                     <span
@@ -2197,19 +2383,14 @@ onBeforeUnmount(() => {
                       5小时
                     </button>
                   </div>
-                  <button
-                    @click="openCalibrate('gemini')"
-                    class="h-8 px-1.5 text-xs text-sub hover:text-main active:scale-95 transition"
-                  >
-                    校准
-                  </button>
+
                 </div>
               </div>
+              <small v-if="!activeQuotaPair.length">该窗口暂无有效读数</small>
               <div class="quota-pair">
-                <button v-for="q in activeQuotaPair" :key="q.pool" class="quota-meter"
-                  @click="openCalibrate(q.pool.startsWith('claude') ? 'claude' : 'gemini')">
+                <div v-for="q in activeQuotaPair" :key="q.pool" class="quota-meter">
                   <span class="quota-line">
-                    <span>{{ q.label }}</span>
+                    <span>{{ q.label }}{{q.stale?" · 陈旧":""}}</span>
                     <strong>{{ Number(q.remaining_pct.toFixed(1)) }}%</strong>
                   </span>
                   <span class="quota-track agy-track"><span :style="{width: q.remaining_pct + '%'}" :class="{low: q.remaining_pct <= 25}" /></span>
@@ -2217,10 +2398,10 @@ onBeforeUnmount(() => {
                     <span>{{ q.reset_label }}</span>
                     <span v-if="q.estimated_hours_left" class="text-jade">约撑 {{ q.estimated_hours_left >= 24 ? Math.round(q.estimated_hours_left / 24) + '天' : Math.round(q.estimated_hours_left) + 'h' }}</span>
                   </span>
-                </button>
+                </div>
               </div>
             </section>
-            <button v-if="platform !== 'codex' && data.quotas.pi_gemini" class="quota-block quota-meter" @click="openCalibrate('pi_gemini')">
+            <div v-if="platform !== 'codex' && data.quotas.pi_gemini" class="quota-block quota-meter">
               <span class="quota-line">
                 <span class="font-semibold">{{ data.quotas.pi_gemini.label }} <span class="quota-tag">{{ data.quotas.pi_gemini.window_label || '月度池' }} · 独立于 AGY</span></span>
                 <strong>{{ Number(data.quotas.pi_gemini.remaining_pct.toFixed(1)) }}%</strong>
@@ -2228,9 +2409,9 @@ onBeforeUnmount(() => {
               <span class="quota-track agy-track"><span :style="{width: data.quotas.pi_gemini.remaining_pct + '%'}" :class="{low: data.quotas.pi_gemini.remaining_pct <= 25}" /></span>
               <span class="quota-line quota-note">
                 <span>{{ data.quotas.pi_gemini.reset_label }}</span>
-                <span>参考月池 ${{ data.quotas.pi_gemini.weekly_budget_usd }} · {{ data.quotas.pi_gemini.source === 'auto' ? '429校准' : data.quotas.pi_gemini.source === 'manual' ? '手动校准' : '按Token估算' }}</span>
+                <span>{{ data.quotas.pi_gemini.stale ? '读数陈旧' : '限额通知' }}</span>
               </span>
-            </button>
+            </div>
             <section v-if="platform !== 'codex' && data.free_pools?.length" class="quota-block quota-perks">
               <div class="quota-line">
                 <h2>独立权益 <span class="quota-tag">不扣 AGY</span></h2>
@@ -2253,17 +2434,12 @@ onBeforeUnmount(() => {
                 <span class="w-1.5 h-1.5 rounded-full bg-[#8b5cf6] shrink-0" />
                 <span class="text-sm font-semibold tracking-tight text-main">Pi · Google AI Ultra 月度池</span>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-medium agy-seg text-sub">
-                  {{ data.quotas.pi_gemini.source === 'auto' ? '429精确重置' : data.quotas.pi_gemini.source === 'manual' ? '已校准' : '本地Token估算' }}
+                  {{ data.quotas.pi_gemini.stale ? '读数陈旧' : '限额通知' }}
                 </span>
               </div>
-              <button
-                @click="openCalibrate('pi_gemini')"
-                class="h-[26px] px-2.5 rounded-full text-[11px] agy-seg text-sub hover:text-main active:scale-95 transition"
-              >
-                校准月池
-              </button>
+
             </div>
-            <div @click="openCalibrate('pi_gemini')" class="agy-subcard p-3 cursor-pointer transition">
+            <div class="agy-subcard p-3">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-xs font-medium text-main">第三方共享月度额度（不扣 AGY）</span>
                 <span class="text-sm font-semibold tabular-nums text-main">
@@ -2281,13 +2457,13 @@ onBeforeUnmount(() => {
               </div>
               <div class="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] text-muted">
                 <span class="truncate">{{ data.quotas.pi_gemini.reset_label }}</span>
-                <span class="shrink-0 tabular-nums">参考预算 ${{ data.quotas.pi_gemini.weekly_budget_usd }}/月</span>
+                <span class="shrink-0 tabular-nums">独立额度</span>
               </div>
             </div>
           </section>
 
-          <!-- 1B-DS. DeepSeek 官方 API 余额卡片（每 30 分钟云端自动同步 + 差值自动记账） -->
-          <section v-if="platform === 'deepseek'" class="agy-card p-3.5 sm:p-4">
+          <!-- 1B-DS. DeepSeek 官方 API 余额卡片（余额独立于 Token 统计） -->
+          <section v-if="platform === 'deepseek' || (platform === 'all' && data.deepseek_balance?.observed_at_ms)" class="agy-card p-3.5 sm:p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
               <div class="flex items-center gap-2 min-w-0">
                 <span class="w-1.5 h-1.5 rounded-full bg-[#38bdf8] shrink-0" />
@@ -2305,7 +2481,7 @@ onBeforeUnmount(() => {
                 {{ dsSyncing ? '同步中...' : '立即同步' }}
               </button>
             </div>
-            <div v-if="data.deepseek_balance?.configured" class="grid grid-cols-3 gap-2">
+            <div v-if="data.deepseek_balance?.observed_at_ms" class="grid grid-cols-3 gap-2">
               <div class="agy-subcard p-2.5 sm:p-3">
                 <div class="text-[11px] text-sub mb-1">总余额</div>
                 <div class="text-base sm:text-lg font-bold tracking-tight tabular-nums text-main">
@@ -2326,7 +2502,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div v-else class="agy-subcard p-3 text-xs text-sub">
-              配置你的 DeepSeek API Key 后，云端会每 30 分钟自动拉取官方实时余额，并将消耗差值自动记入统计与热力图（电脑关机也能自动监控）。
+              配置后可同步官方余额。余额变化单独记录，不折算为 Token。
             </div>
           </section>
 
@@ -2372,7 +2548,7 @@ onBeforeUnmount(() => {
                     : platform === 'claude_code'
                       ? '已接入本机 ~/.claude/projects 后台每 30 秒全自动精准采集'
                       : platform === 'codex'
-                        ? '已接入本机 ~/.codex 后台每 30 秒全自动精准采集'
+                        ? '用量取自本机会话，额度取自当前登录账号'
                         : '支持五合一浏览器扩展自动上报、官方导出包一键导入或手动记账'
                 }}
               </div>
@@ -2393,6 +2569,7 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
+          <details :open="!data.meter" class="min-w-0"><summary v-if="data.meter" class="cursor-pointer text-sm text-sub py-2">平台分布与模型消耗 · 旧口径含缓存及旧估价</summary>
           <!-- 1C. 全部平台视角：默认仅展示有使用记录的平台，其余全部折叠收起 -->
           <section v-if="platform === 'all'" class="agy-card p-3.5 sm:p-4">
             <div class="flex items-center justify-between gap-2 mb-3">
@@ -2670,11 +2847,12 @@ onBeforeUnmount(() => {
             </div>
             </div>
           </section>
+          </details>
         </div>
 
         <!-- 右列 -->
         <div class="lg:col-span-5 flex flex-col gap-3.5">
-          <!-- 5. 按周热力 / 每日用量 -->
+          <details v-if="!phoneStats||!data.meter" :open="!data.meter||!fromWind" class="min-w-0"><summary class="py-2 cursor-pointer text-xs text-sub">历史热力图 · 旧口径含缓存读取及旧估价</summary>
           <section class="agy-card p-3.5 sm:p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div class="flex items-baseline gap-2 min-w-0">
@@ -2835,11 +3013,12 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
+          </details>
           <!-- 6. 家庭组成员分布卡片（仅管理员可查看各成员独立明细，普通成员仅看汇总提示） -->
           <section class="agy-card p-3.5 sm:p-4">
             <div class="flex items-center justify-between mb-3">
               <div class="flex items-center gap-2">
-                <span class="text-sm font-semibold tracking-tight text-main">家庭组成员分布</span>
+                <span class="text-sm font-semibold tracking-tight text-main">家庭组成员分布 · 旧口径</span>
                 <span class="text-[11px] text-muted">{{ data.member_count }} 人</span>
               </div>
               <button v-if="data.is_admin" @click="showFamily = true" class="h-6 px-2.5 rounded-full agy-seg text-[11px] text-sub hover:text-main transition">
@@ -2914,11 +3093,11 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 极简底部状态条（手机端一眼查看更新时间，点击可快速刷新） -->
-      <footer
+      <footer v-show="!phoneStats"
         v-if="data"
         class="mt-5 flex items-center justify-center gap-2 text-[11px] text-muted tabular-nums"
       >
-        <span>LumiAI</span>
+        <span>{{ appLabel }}</span>
         <span class="opacity-40">·</span>
         <button
           @click="fetchDashboard"
@@ -2935,7 +3114,7 @@ onBeforeUnmount(() => {
       <div v-if="showCalibrate" @click.self="showCalibrate = false" class="fixed inset-0 z-50 agy-modal-backdrop flex items-center justify-center p-4">
       <div class="agy-modal w-full max-w-sm p-5">
         <div class="flex items-center justify-between mb-4">
-          <h2 class="text-base font-semibold tracking-tight text-main">校准本周剩余额度</h2>
+          <h2 class="text-base font-semibold tracking-tight text-main">手动校准记录</h2>
           <button @click="showCalibrate = false" class="h-7 w-7 lg-icon-bare text-xs">✕</button>
         </div>
         <div class="space-y-3 text-xs">
@@ -2963,7 +3142,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div>
-            <label class="block text-sub mb-1">{{ calPool === 'pi_gemini' ? '当前估算剩余百分比 (%)' : '当前官方剩余百分比 (%)' }}</label>
+            <label class="block text-sub mb-1">仅写入手动记录，首页仍使用官方读数。<br>手动填写剩余百分比 (%)</label>
             <input v-model.number="calRemaining" type="number" min="0" max="100" step="0.1" class="w-full rounded-xl agy-input px-3 py-2 text-sm text-main tabular-nums" />
           </div>
           <div class="grid grid-cols-2 gap-2">
@@ -3093,7 +3272,7 @@ onBeforeUnmount(() => {
         <!-- 子标签 2：通用 API 余额自动托管池（支持按成员归属） -->
         <div v-if="familyTab === 'connectors'" class="space-y-3 text-xs">
           <p class="text-[11px] text-sub leading-relaxed">
-            添加任意平台的只读 API Key，云端每 30 分钟自动同步余额并将消耗差值记入对应成员统计。
+            添加任意平台的只读 API Key，余额独立同步，不折算为 Token。
           </p>
           <div class="grid grid-cols-2 gap-2">
             <GlassSelect v-model="connPlatform" :options="apiConnectorPlatformOptions" />
@@ -3317,7 +3496,7 @@ onBeforeUnmount(() => {
           <div>
             <h2 class="text-base font-semibold tracking-tight text-main">AI 独立额度 & 羊毛雷达</h2>
             <p class="text-[11px] text-muted mt-0.5">
-              同步至 Wind + Wind Core (大肥鱼/空) + Lumi AI · 专盯独立额度池与免费白嫖
+              {{ fromWind ? '查看独立额度、免费用量和会员权益' : '同步至 Wind + Wind Core (大肥鱼/空) + Lumi AI · 专盯独立额度池与免费白嫖' }}
             </p>
           </div>
           <button @click="showPerksModal = false" class="h-7 w-7 lg-icon-bare text-xs shrink-0">✕</button>
@@ -3526,7 +3705,7 @@ onBeforeUnmount(() => {
         <!-- Tab 2：API Key 直接粘贴同步 -->
         <div v-else class="space-y-3 text-xs">
           <p class="text-[11px] text-sub leading-relaxed">
-            粘贴只读 API Key 后，云端每 30 分钟自动同步余额并将消耗差值记入统计（支持 DeepSeek、Kimi、智谱、OpenRouter 及任意 One-API 中转站）。
+            粘贴只读 API Key 后，余额独立同步，不折算为 Token（支持 DeepSeek、Kimi、智谱、OpenRouter 及任意 One-API 中转站）。
           </p>
           <div class="grid grid-cols-2 gap-2">
             <div>
@@ -3732,3 +3911,5 @@ onBeforeUnmount(() => {
     </Transition>
   </div>
 </template>
+
+<style src="./phoneStats.css"></style>

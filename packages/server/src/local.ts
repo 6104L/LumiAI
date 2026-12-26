@@ -1,3 +1,4 @@
+import {openUsageMirror} from './usage-mirror.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -44,6 +45,7 @@ const m8 = fs.readFileSync(path.join(rootDir, 'migrations', '0008_extra_ai_platf
 await db.exec(m8);
 const m9 = fs.readFileSync(path.join(rootDir, 'migrations', '0009_perf_indexes.sql'), 'utf-8');
 await db.exec(m9);
+await db.exec(fs.readFileSync(path.join(rootDir,'migrations','0010_usage_context.sql'),'utf8'));
 const seed = await ensureDefaultSeed(db, process.env.AGY_DEFAULT_DEVICE_TOKEN);
 await ensurePerksTableAndSeed(db);
 
@@ -75,9 +77,11 @@ function readLocalPiOAuthHealth(): PiOAuthHealth | undefined {
   }
 }
 
+const grok = openUsageMirror(dbPath);
 const app = createApp(
   () => db,
   () => ({
+    metering: true, grok,
     adminKey: process.env.ADMIN_KEY || '',
     viewerKey: process.env.VIEWER_KEY || '',
     deepseekApiKey: process.env.DEEPSEEK_API_KEY || '',

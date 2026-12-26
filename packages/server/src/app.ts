@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { codexWindow, type CodexReading } from './codex-window.js';
 import { cors } from 'hono/cors';
 import {
   DEFAULT_PRICING,
@@ -49,7 +50,10 @@ import {
   scanLivePerks,
 } from './perks.js';
 
+import {meter,snapshot} from './meter.js';
 export interface AppConfig {
+  metering?:boolean;
+  grok?: { report(): NonNullable<DashboardResponse['grok']>; events(start:number, page:number):unknown[] };
   adminKey: string;
   viewerKey?: string;
   deepseekApiKey?: string;
@@ -91,7 +95,8 @@ export async function syncDeepSeekBalance(
   if (!info) return { ok: false, error: '未返回余额信息' };
 
   const currency = info.currency || 'CNY';
-  const totalBal = Number(info.total_balance || 0);
+  if (info.total_balance == null || !String(info.total_balance).trim() || !Number.isFinite(Number(info.total_balance))) return {ok:false,error:'余额缺失'};
+  const totalBal = Number(info.total_balance);
   const grantedBal = Number(info.granted_balance || 0);
   const toppedBal = Number(info.topped_up_balance || 0);
   const now = Date.now();
@@ -107,22 +112,12 @@ export async function syncDeepSeekBalance(
   );
 
   let deltaSpentUsd = 0;
-  // 若同币种且余额减少（排除充值导致余额增加），自动将差值记为一笔 DeepSeek 消耗
+  // 兼容旧接口的折算差额，仅用于余额变化参考
   if (prev && prev.currency === currency && Number(prev.total_balance) > totalBal + 0.0001) {
     const spentNative = Number(prev.total_balance) - totalBal;
     const fxRate = currency === 'CNY' ? 7.2 : 1.0;
     deltaSpentUsd = Math.round((spentNative / fxRate) * 1000000) / 1000000;
-    // 按 DeepSeek V3 综合均价估算等效 Tokens（约 $0.60 / 1M tokens），保证热力图与占比正常显示
-    const estTokens = Math.max(100, Math.round((deltaSpentUsd / 0.6) * 1_000_000));
-    const estIn = Math.round(estTokens * 0.7);
-    const estOut = Math.max(1, estTokens - estIn);
-    await db.run(
-      `INSERT OR IGNORE INTO usage_events
-        (event_key, member_id, device_id, occurred_at_ms, local_date, platform, model_id, model_display, provider,
-         input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, thinking_tokens, cost_usd, source)
-       VALUES (?, 'owner', 'deepseek_api', ?, ?, 'deepseek', 'deepseek-v3', 'DeepSeek API', 'deepseek', ?, 0, 0, ?, 0, ?, 'api_balance')`,
-      [`ds_bal_${now}`, now, toLocalDateString(now, tzOffsetMinutes), estIn, estOut, deltaSpentUsd]
-    );
+    // Preserve the legacy monetary delta only. A balance cannot identify an inference call.
   }
 
   return {
@@ -231,7 +226,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       bearer ||
       c.req.query('viewer_key') ||
       '';
-    return key === cfg.viewerKey || key === cfg.adminKey;
+    return key === cfg.viewerKey || (!!cfg.adminKey && key === cfg.adminKey);
   }
 
   async function loadPricingMap(db: DbAdapter): Promise<Record<string, ModelPricing>> {
@@ -348,20 +343,31 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
         pricing
       );
 
+      let eventKey=ev.event_key;
+      const digest=(x:unknown)=>typeof x==='string'&&/^[0-9a-f]{16,64}$/.test(x)?x:null;
+      const response=digest(ev.response_key);
+      const session=digest(ev.session_key);
+      if(cfg.metering && response){
+        const identity=platform+':'+device.member_id+':'+response;
+        await db.run('INSERT OR IGNORE INTO usage_context(event_key,response_key,session_key,parent_key,region) VALUES(?,?,?,?,?)',
+          [eventKey,identity,session,digest(ev.parent_key),ev.region==='china'||ev.region==='international'?ev.region:null]);
+        const linked=await db.first<{event_key:string}>('SELECT event_key FROM usage_context WHERE response_key=?',[identity]);
+        if(linked)eventKey=linked.event_key;
+      }
       const res = await db.run(
         `INSERT OR IGNORE INTO usage_events
           (event_key, member_id, device_id, occurred_at_ms, local_date, platform, model_id, model_display, provider,
            input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, thinking_tokens, cost_usd, source)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          ev.event_key,
+          eventKey,
           device.member_id,
           device.id,
           occurredAtMs,
           localDate,
           platform,
           norm.model_id,
-          pricing.display_name || norm.display_name,
+          norm.display_name || norm.model_id,
           norm.provider,
           inputTokens,
           cacheReadTokens,
@@ -372,6 +378,10 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
           ev.source || 'core',
         ]
       );
+      if(cfg.metering && !response && (session || ev.region)){
+        await db.run('INSERT OR IGNORE INTO usage_context(event_key,session_key,parent_key,region) VALUES(?,?,?,?)',
+          [eventKey,session,digest(ev.parent_key),ev.region==='china'||ev.region==='international'?ev.region:null]);
+      }
       inserted += res.changes;
     }
 
@@ -484,7 +494,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
         localDate,
         platform,
         norm.model_id,
-        pricing.display_name || norm.display_name,
+        norm.display_name || norm.model_id,
         norm.provider,
         inputTokens,
         cacheReadTokens,
@@ -553,7 +563,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
           localDate,
           platform,
           norm.model_id,
-          pricing.display_name || norm.display_name,
+          norm.display_name || norm.model_id,
           norm.provider,
           inputTokens,
           cacheReadTokens,
@@ -569,6 +579,17 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
   });
 
   // 2. 主看板聚合接口（支持按 platform=antigravity|gemini|ai_studio|all 独立筛选）
+  app.get('/api/grok/events', (c) => {
+    const cfg = getConfig(c);
+    if (!hasReadAccess(c, cfg)) return c.json({error:'Unauthorized'},401);
+    if (!cfg.grok) return c.json({error:'Unavailable'},404);
+    const start = Number(c.req.query('start'));
+    const page = Number(c.req.query('page') || 0);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(page) || page < 0) return c.json({error:'Invalid range'},400);
+    c.header('Cache-Control','private, no-store');
+    return c.json(cfg.grok.events(start,page));
+  });
+
   app.get('/api/dashboard', async (c) => {
     const db = getDb(c);
     const cfg = getConfig(c);
@@ -584,9 +605,18 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const memberParam = isAdmin ? rawMemberParam : 'all';
     const now = Date.now();
     const { startDate, endDate, today, selectedDate } = getDateRangeBounds(range, cfg.timezoneOffsetMinutes, dateParam);
-    const cacheKey = `${isAdmin ? 'A' : 'V'}:${platform}:${range}:${range === 'day' ? selectedDate : ''}:${memberParam}`;
+    const detailed=cfg.metering && c.req.query("meter")==="2";
+    const region=c.req.query("region");
+    const currency=region==="china"?"CNY":region==="international"?"USD":undefined;
+    const cacheKey = `${detailed?2:1}:${currency??"-"}:${isAdmin ? 'A' : 'V'}:${platform}:${range}:${range === 'day' ? selectedDate : ''}:${memberParam}`;
+    const grok = (platform === 'all' || platform === 'grok') && (memberParam === 'all' || memberParam === 'owner')
+      ? cfg.grok?.report() : undefined;
     const cached = dashboardCache.get(cacheKey);
-    if (cached && now - cached.ts < CACHE_TTL_MS) {
+    if (cached && cached.data.grok?.attempt === grok?.attempt && cached.data.grok?.stale === grok?.stale &&
+        now - cached.ts < CACHE_TTL_MS &&
+        toLocalDateString(cached.ts, cfg.timezoneOffsetMinutes) === today &&
+        [...Object.values(cached.data.quotas),...Object.values(cached.data.quotas_5h??{})].every(q =>
+          !q || ((!q.reset_at_ms || Number(q.reset_at_ms) > now) && (q.stale || now - Number(q.observed_at_ms) < 900_000)))) {
       return c.json(cached.data);
     }
 
@@ -653,11 +683,14 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     function resolveProvenance(pk: PlatformKey, src?: string | null, cnt = 0): { tag: ProvenanceTag; label: string } {
       if (cnt <= 0) return { tag: 'none', label: '暂无数据' };
       const s = String(src || '').toLowerCase();
-      if (pk === 'antigravity') return { tag: 'official_live', label: '官方实时' };
+      if (pk === 'antigravity' || (pk === 'grok' && s === 'grok_billing')) return { tag: 'official_live', label: '官方实时' };
       if (s === 'api_balance') return { tag: 'api_balance', label: '官方余额' };
       if (s === 'core' || s === 'ide' || s === 'cli' || s === 'codex' || s === 'claude_code' || s === 'dsh' || s === 'dsh_ledger' || s === 'pi_ultra' || s === 'pi_local') {
         return { tag: 'local_exact', label: '本地精确' };
       }
+      if (s === 'gemini_web_exact') return { tag: 'local_exact', label: '网页端服务端实测' };
+      if (s === 'gemini_web_local_tok') return { tag: 'estimated_import', label: '可见文本本地分词' };
+      if (s === 'gemini_web') return { tag: 'estimated_import', label: '网页端字符估算' };
       if (s === 'import' || s === 'takeout' || s === 'web') return { tag: 'estimated_import', label: '估算导入' };
       if (s === 'manual') return { tag: 'manual', label: '手动记账' };
       return { tag: 'local_exact', label: '本地精确' };
@@ -701,7 +734,7 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const thinkingTokens = Number(totRow?.thinking_tokens || 0);
     const totalTokens = inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens;
     const costUsd = Number(totRow?.cost_usd || 0);
-    const cacheBase = inputTokens + cacheReadTokens;
+    const cacheBase = inputTokens + cacheReadTokens + cacheWriteTokens;
     const cacheHitPct = cacheBase > 0 ? Math.round((cacheReadTokens / cacheBase) * 1000) / 10 : 0;
 
     // 细分模型维度拆分
@@ -742,178 +775,17 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       };
     });
 
-    // Antigravity 本周 & 5 小时双窗口剩余配额计算 + 燃烧速率耗尽预测
-    const burnStartDate = toLocalDateString(now - 2 * 86400_000, cfg.timezoneOffsetMinutes);
-    const burnRows = await db.all<{ provider: string; cost: number }>(
-      `SELECT provider, COALESCE(SUM(cost_usd), 0) AS cost
-       FROM usage_events
-       WHERE platform = 'antigravity' AND local_date >= ? AND local_date <= ?
-       GROUP BY provider`,
-      [burnStartDate, today]
-    );
-    const burnPerDayMap = new Map<string, number>();
-    for (const br of burnRows) {
-      burnPerDayMap.set(br.provider, Number(br.cost || 0) / 3);
+    async function readWindow(pool:QuotaPoolKey):Promise<PoolQuotaView|undefined>{
+      const raw=await db.first<any>('SELECT pool,source,remaining_pct,observed_at_ms,reset_at_ms FROM quota_snapshots WHERE pool=? AND source=\'auto\' ORDER BY observed_at_ms DESC,id DESC LIMIT 1',[pool]);
+      const q=snapshot(raw,now);
+      if(!q || (pool==='pi_gemini' && !q.reset_at_ms))return;
+      return {pool,label:pool==='pi_gemini'?'Pi Gemini':pool.startsWith('gemini')?'AGY Gemini':'AGY Claude',
+        source:'auto',remaining_pct:q.remaining_pct,reset_at_ms:q.reset_at_ms,
+        reset_label:q.reset_at_ms?formatResetCountdown(q.reset_at_ms,now,q.remaining_pct):'重置时间未知',
+        observed_at_ms:q.observed_at_ms,stale:q.stale,weekly_budget_usd:0,spent_since_snapshot_usd:0};
     }
-
-    async function computePoolQuota(pool: QuotaPoolKey): Promise<PoolQuotaView> {
-      const is5h = pool.endsWith('_5h');
-      const baseProvider: 'gemini' | 'claude' = pool.startsWith('gemini') ? 'gemini' : 'claude';
-      const snap = await db.first<any>(
-        'SELECT * FROM quota_snapshots WHERE pool = ? ORDER BY observed_at_ms DESC LIMIT 1',
-        [pool]
-      );
-      const budget = Number(snap?.weekly_budget_usd || (baseProvider === 'gemini' ? 250 : 100));
-      const snapTime = Number(snap?.observed_at_ms || 0);
-      const snapPct = snap ? Number(snap.remaining_pct) : 100;
-      const resetAt = snap?.reset_at_ms ? Number(snap.reset_at_ms) : null;
-      const burnPerDay = Math.round((burnPerDayMap.get(baseProvider) || 0) * 100) / 100;
-
-      if (resetAt && now > resetAt) {
-        return {
-          pool,
-          label: baseProvider === 'gemini' ? 'Gemini' : 'Claude',
-          remaining_pct: 100,
-          source: snap?.source || 'estimated',
-          reset_at_ms: null,
-          reset_label: '窗口空闲满额',
-          weekly_budget_usd: budget,
-          spent_since_snapshot_usd: 0,
-          observed_at_ms: snapTime || null,
-          burn_rate_per_day_usd: burnPerDay,
-          estimated_hours_left: null,
-        };
-      }
-
-      // 官方自动读数在 10 分钟内直接信任官方精确值，避免因时间戳微小偏差重复扣减
-      const isFreshAuto = snap?.source === 'auto' && now - snapTime < 10 * 60_000;
-      const deltaRow =
-        isFreshAuto || is5h
-          ? { spent: 0 }
-          : await db.first<{ spent: number }>(
-              `SELECT COALESCE(SUM(cost_usd), 0) AS spent
-               FROM usage_events
-               WHERE platform = 'antigravity' AND provider = ? AND occurred_at_ms > ? AND occurred_at_ms <= ?`,
-              [baseProvider, snapTime, now]
-            );
-      const spentSince = Number(deltaRow?.spent || 0);
-      const deltaPct = budget > 0 ? (spentSince / budget) * 100 : 0;
-      const effectivePct = Math.max(0, Math.min(100, Math.round((snapPct - deltaPct) * 10) / 10));
-
-      let estHoursLeft: number | null = null;
-      if (!is5h && burnPerDay >= 0.1 && effectivePct > 0 && effectivePct < 100) {
-        const remainingUsd = (effectivePct / 100) * budget;
-        estHoursLeft = Math.round((remainingUsd / burnPerDay) * 24);
-      }
-
-      return {
-        pool,
-        label: baseProvider === 'gemini' ? 'Gemini' : 'Claude',
-        remaining_pct: effectivePct,
-        source: snap ? (snap.source as any) : 'estimated',
-        reset_at_ms: resetAt,
-        reset_label: formatResetCountdown(resetAt, now, effectivePct),
-        weekly_budget_usd: budget,
-        spent_since_snapshot_usd: Math.round(spentSince * 100) / 100,
-        observed_at_ms: snapTime || null,
-        burn_rate_per_day_usd: burnPerDay,
-        estimated_hours_left: estHoursLeft,
-      };
-    }
-
-    async function computePiGeminiQuota(): Promise<PoolQuotaView> {
-      const monthStart = `${today.slice(0, 7)}-01`;
-      const [yStr, mStr] = today.split('-');
-      const nextMonthUtc = Date.UTC(Number(yStr), Number(mStr), 1) - cfg.timezoneOffsetMinutes * 60_000;
-
-      const [snap, monthRow, piBurnRow] = await Promise.all([
-        db.first<any>(
-          `SELECT * FROM quota_snapshots WHERE pool = 'pi_gemini' ORDER BY observed_at_ms DESC LIMIT 1`
-        ),
-        db.first<{ tokens: number; cost: number }>(
-          `SELECT COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens + output_tokens), 0) AS tokens,
-                  COALESCE(SUM(cost_usd), 0) AS cost
-             FROM usage_events
-            WHERE platform = 'pi' AND provider = 'gemini' AND local_date >= ? AND local_date <= ?`,
-          [monthStart, today]
-        ),
-        db.first<{ cost: number }>(
-          `SELECT COALESCE(SUM(cost_usd), 0) AS cost
-             FROM usage_events
-            WHERE platform = 'pi' AND provider = 'gemini' AND local_date >= ? AND local_date <= ?`,
-          [burnStartDate, today]
-        ),
-      ]);
-
-      const monthTokens = Number(monthRow?.tokens || 0);
-      const monthCost = Number(monthRow?.cost || 0);
-      const burnPerDay = Math.round(((Number(piBurnRow?.cost || 0)) / 3) * 100) / 100;
-      const budget = Number(snap?.weekly_budget_usd || 100);
-      const snapTime = Number(snap?.observed_at_ms || 0);
-      const resetAt = snap?.reset_at_ms ? Number(snap.reset_at_ms) : nextMonthUtc;
-      const snapExpired = Boolean(snap?.reset_at_ms && now > Number(snap.reset_at_ms));
-
-      let effectivePct = 100;
-      let spentSince = monthCost;
-      let source: 'auto' | 'manual' | 'estimated' = 'estimated';
-      let resetLabel =
-        monthTokens > 0
-          ? `本月已用 ${formatTokens(monthTokens, 'cn')} · $${monthCost.toFixed(2)}`
-          : '独立月池 · 尚未使用';
-
-      if (snap && !snapExpired) {
-        source = (snap.source as 'auto' | 'manual') || 'manual';
-        const snapPct = Number(snap.remaining_pct ?? 100);
-        const deltaRow = await db.first<{ spent: number }>(
-          `SELECT COALESCE(SUM(cost_usd), 0) AS spent
-             FROM usage_events
-            WHERE platform = 'pi' AND provider = 'gemini' AND occurred_at_ms > ? AND occurred_at_ms <= ?`,
-          [snapTime, now]
-        );
-        spentSince = Number(deltaRow?.spent || 0);
-        const deltaPct = budget > 0 ? (spentSince / budget) * 100 : 0;
-        effectivePct = Math.max(0, Math.min(100, Math.round((snapPct - deltaPct) * 10) / 10));
-        if (snap.reset_at_ms) {
-          resetLabel = formatResetCountdown(Number(snap.reset_at_ms), now, effectivePct);
-        }
-      } else {
-        effectivePct =
-          budget > 0
-            ? Math.max(0, Math.min(100, Math.round((100 - (monthCost / budget) * 100) * 10) / 10))
-            : 100;
-      }
-
-      let estHoursLeft: number | null = null;
-      if (burnPerDay >= 0.1 && effectivePct > 0 && effectivePct < 100) {
-        const remainingUsd = (effectivePct / 100) * budget;
-        estHoursLeft = Math.round((remainingUsd / burnPerDay) * 24);
-      }
-
-      return {
-        pool: 'pi_gemini',
-        label: 'Pi · Gemini',
-        window_label: '月度池',
-        remaining_pct: effectivePct,
-        source,
-        reset_at_ms: resetAt,
-        reset_label: resetLabel,
-        weekly_budget_usd: budget,
-        spent_since_snapshot_usd: Math.round(spentSince * 100) / 100,
-        observed_at_ms: snapTime || now,
-        burn_rate_per_day_usd: burnPerDay,
-        estimated_hours_left: estHoursLeft,
-        period_tokens: monthTokens,
-        period_cost_usd: Math.round(monthCost * 100) / 100,
-      };
-    }
-
-    const [geminiQuota, claudeQuota, gemini5hQuota, claude5hQuota, piGeminiQuota] = await Promise.all([
-      computePoolQuota('gemini'),
-      computePoolQuota('claude'),
-      computePoolQuota('gemini_5h'),
-      computePoolQuota('claude_5h'),
-      computePiGeminiQuota(),
-    ]);
+    const [geminiQuota,claudeQuota,gemini5hQuota,claude5hQuota,piGeminiQuota]=await Promise.all([
+      readWindow('gemini'),readWindow('claude'),readWindow('gemini_5h'),readWindow('claude_5h'),readWindow('pi_gemini')]);
 
     // 按周热力图（按当前选中平台和成员过滤，屏蔽大于今天的异常未来日期）
     const hmParts: string[] = ['local_date <= ?'];
@@ -1284,19 +1156,17 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     }
 
     // Both windows must belong to the same account read, even when a plan drops one.
-    const windows = await db.all<{pool: 'codex' | 'codex_5h'; remaining_pct: number; reset_at_ms: number; observed_at_ms: number}>(
+    const windows = await db.all<CodexReading>(
       `SELECT pool, remaining_pct, reset_at_ms, observed_at_ms FROM quota_snapshots
-       WHERE pool IN ('codex','codex_5h') AND observed_at_ms = (
-         SELECT MAX(observed_at_ms) FROM quota_snapshots WHERE pool IN ('codex','codex_5h')
+       WHERE source='auto' AND remaining_pct BETWEEN 0 AND 100 AND pool IN ('codex','codex_5h') AND observed_at_ms = (
+         SELECT MAX(observed_at_ms) FROM quota_snapshots WHERE source='auto' AND remaining_pct BETWEEN 0 AND 100 AND pool IN ('codex','codex_5h')
        ) AND reset_at_ms > ?`, [now]);
     function codexView(pool: 'codex' | 'codex_5h'): PoolQuotaView | undefined {
-      const row = windows.find(w => w.pool === pool);
-      if (!row) return undefined;
-      return { ...row, label: 'Codex', source: 'auto', window_label: pool === 'codex' ? '每周' : '5 小时',
-        reset_label: formatResetCountdown(row.reset_at_ms, now, row.remaining_pct),
-        weekly_budget_usd: 0, spent_since_snapshot_usd: 0 };
+      return codexWindow(windows.find(w => w.pool === pool), now, cfg.timezoneOffsetMinutes);
     }
     const resp: DashboardResponse = {
+      ...(detailed?{meter:await meter(db,whereSql,whereArgs,currency??dsBalRow?.currency,isAdmin)}:{}),
+      grok,
       updated_at_ms: now,
       platform,
       range,
@@ -1316,14 +1186,14 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       },
       quotas: {
         codex: codexView('codex'),
-        gemini: geminiQuota,
-        claude: claudeQuota,
+        gemini: geminiQuota!,
+        claude: claudeQuota!,
         pi_gemini: piGeminiQuota,
       },
       quotas_5h: {
         codex: codexView('codex_5h'),
-        gemini: gemini5hQuota,
-        claude: claude5hQuota,
+        gemini: gemini5hQuota!,
+        claude: claude5hQuota!,
       },
       free_pools: freePools,
       platform_tabs: platformTabsCfg,
@@ -1704,16 +1574,16 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
     const readPoolWindow = async (
       pool: QuotaPoolKey,
       id: string,
-      kind: 'session' | 'weekly',
+      kind: 'session' | 'weekly' | 'monthly',
       label: string
     ) => {
       const snap = await db
-        .first<any>('SELECT remaining_pct, reset_at_ms FROM quota_snapshots WHERE pool = ? ORDER BY observed_at_ms DESC LIMIT 1', [pool])
+        .first<any>('SELECT remaining_pct, reset_at_ms,source,observed_at_ms FROM quota_snapshots WHERE pool = ? AND source=\'auto\' ORDER BY observed_at_ms DESC LIMIT 1', [pool])
         .catch(() => null);
-      if (!snap) return null;
+      if (!snapshot(snap,now) || now-snap.observed_at_ms>=900000) return null;
       const resetAt = snap.reset_at_ms ? Number(snap.reset_at_ms) : null;
       const expired = Boolean(resetAt && now > resetAt);
-      const remainingPct = expired ? 100 : Math.max(0, Math.min(100, Number(snap.remaining_pct ?? 100)));
+      const remainingPct = Number(snap.remaining_pct);
       const usedPercent = Math.max(0, Math.min(100, Math.round((100 - remainingPct) * 10) / 10));
       return {
         id,
@@ -1724,30 +1594,11 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       };
     };
 
-    const todayStr = toLocalDateString(now, cfg.timezoneOffsetMinutes);
-    const monthStartStr = `${todayStr.slice(0, 7)}-01`;
-    const [yStr, mStr] = todayStr.split('-');
-    const nextMonthResetMs = Date.UTC(Number(yStr), Number(mStr), 1) - cfg.timezoneOffsetMinutes * 60_000;
-
-    const [gemini5h, geminiWeekly, claude5h, claudeWeekly, piGeminiSnap, piMonthRow, dsBalRow] = await Promise.all([
+    const [gemini5h,geminiWeekly,claude5h,claudeWeekly,dsBalRow]=await Promise.all([
       readPoolWindow('gemini_5h', 'lumi-gemini-5h', 'session', '5 小时窗口'),
       readPoolWindow('gemini', 'lumi-gemini-weekly', 'weekly', '本周配额'),
       readPoolWindow('claude_5h', 'lumi-claude-5h', 'session', '5 小时窗口'),
       readPoolWindow('claude', 'lumi-claude-weekly', 'weekly', '本周配额'),
-      db
-        .first<any>(
-          `SELECT remaining_pct, weekly_budget_usd, reset_at_ms, observed_at_ms FROM quota_snapshots WHERE pool = 'pi_gemini' ORDER BY observed_at_ms DESC LIMIT 1`
-        )
-        .catch(() => null),
-      db
-        .first<{ tokens: number; cost: number }>(
-          `SELECT COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens + output_tokens), 0) AS tokens,
-                  COALESCE(SUM(cost_usd), 0) AS cost
-             FROM usage_events
-            WHERE platform = 'pi' AND provider = 'gemini' AND local_date >= ? AND local_date <= ?`,
-          [monthStartStr, todayStr]
-        )
-        .catch(() => null),
       db
         .first<any>(
           `SELECT currency, total_balance, granted_balance, topped_up_balance, observed_at_ms
@@ -1786,65 +1637,19 @@ export function createApp(getDb: (c: any) => DbAdapter, getConfig: (c: any) => A
       });
     }
 
-    {
-      const piTokens = Number(piMonthRow?.tokens || 0);
-      const piCost = Number(piMonthRow?.cost || 0);
-      const piBudget = Number(piGeminiSnap?.weekly_budget_usd || 100);
-      const piSnapExpired = Boolean(piGeminiSnap?.reset_at_ms && now > Number(piGeminiSnap.reset_at_ms));
-      let piRemainingPct =
-        piBudget > 0 ? Math.max(0, Math.min(100, Math.round((100 - (piCost / piBudget) * 100) * 10) / 10)) : 100;
-      let piResetAt = nextMonthResetMs;
-      if (piGeminiSnap && !piSnapExpired) {
-        const snapPct = Number(piGeminiSnap.remaining_pct ?? 100);
-        const snapObs = Number(piGeminiSnap.observed_at_ms || 0);
-        const delta = await db
-          .first<{ spent: number }>(
-            `SELECT COALESCE(SUM(cost_usd), 0) AS spent FROM usage_events WHERE platform = 'pi' AND provider = 'gemini' AND occurred_at_ms > ? AND occurred_at_ms <= ?`,
-            [snapObs, now]
-          )
-          .catch(() => null);
-        const deltaPct = piBudget > 0 ? (Number(delta?.spent || 0) / piBudget) * 100 : 0;
-        piRemainingPct = Math.max(0, Math.min(100, Math.round((snapPct - deltaPct) * 10) / 10));
-        if (piGeminiSnap.reset_at_ms) piResetAt = Number(piGeminiSnap.reset_at_ms);
-      }
-      const piUsedPct = Math.max(0, Math.min(100, Math.round((100 - piRemainingPct) * 10) / 10));
-      accounts.push({
-        id: 'lumi-pi-gemini',
-        label: 'Lumi · Pi Gemini (Ultra 月池)',
-        windows: [
-          {
-            id: 'lumi-pi-gemini-monthly',
-            kind: 'monthly',
-            label:
-              piTokens > 0
-                ? `月度池 · 本月已用 ${formatTokens(piTokens, 'cn')} ($${piCost.toFixed(2)})`
-                : '月度池 · 独立第三方额度',
-            usedPercent: piUsedPct,
-            resetsAt: new Date(piResetAt).toISOString(),
-          },
-        ],
-      });
-    }
+    const codexRows=await db.all<CodexReading>("SELECT pool,remaining_pct,reset_at_ms,observed_at_ms FROM quota_snapshots WHERE source='auto' AND remaining_pct BETWEEN 0 AND 100 AND pool IN ('codex','codex_5h') AND observed_at_ms=(SELECT MAX(observed_at_ms) FROM quota_snapshots WHERE source='auto' AND remaining_pct BETWEEN 0 AND 100 AND pool IN ('codex','codex_5h'))");
+    const codexWindows=codexRows.filter(r=>r.reset_at_ms>now && r.observed_at_ms<=now+60000 && now-r.observed_at_ms<900000).map(r=>({
+      id:'lumi-'+r.pool,kind:r.pool==='codex'?'weekly' as const:'session' as const,label:r.pool==='codex'?'本周配额':'5 小时窗口',
+      usedPercent:100-r.remaining_pct,resetsAt:new Date(r.reset_at_ms).toISOString()}));
+    if(codexWindows.length)accounts.push({id:'lumi-codex',label:'Lumi · Codex',windows:codexWindows});
+    const pi=await readPoolWindow('pi_gemini','lumi-pi-gemini-monthly','monthly','月度池');
+    if(pi?.resetsAt)accounts.push({id:'lumi-pi-gemini',label:'Lumi · Pi Gemini',windows:[pi]});
 
     if (dsBalRow && Number.isFinite(Number(dsBalRow.total_balance))) {
       const currency = String(dsBalRow.currency || 'CNY');
       const totalBal = Number(dsBalRow.total_balance || 0);
       const symbol = currency === 'CNY' ? '¥' : '$';
-      // 以 100 基准展示参考水位条，标签精确显示当前真实余额
-      const refCap = Math.max(100, totalBal);
-      const usedPercent = Math.max(0, Math.min(100, Math.round(((refCap - totalBal) / refCap) * 100)));
-      accounts.push({
-        id: 'lumi-deepseek-balance',
-        label: `Lumi · DeepSeek 余额 ${symbol}${totalBal.toFixed(2)}`,
-        windows: [
-          {
-            id: 'lumi-deepseek-balance-bar',
-            kind: 'other',
-            label: `可用余额 ${symbol}${totalBal.toFixed(2)} ${currency}`,
-            usedPercent,
-          },
-        ],
-      });
+      accounts.push({id:'lumi-deepseek-balance',label:'Lumi · DeepSeek 余额 '+symbol+totalBal.toFixed(2)+' '+currency,windows:[]});
     }
 
     return c.json({

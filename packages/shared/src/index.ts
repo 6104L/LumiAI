@@ -83,6 +83,10 @@ export interface ModelPricing {
 }
 
 export interface IngestUsageEvent {
+  session_key?: string;
+  parent_key?: string;
+  response_key?: string;
+  region?: 'international'|'china';
   event_key: string;
   occurred_at_ms: number;
   local_date: string;
@@ -177,6 +181,8 @@ export interface QuotaInput {
 }
 
 export interface PoolQuotaView {
+  guidance?: string;
+  stale?: boolean;
   pool: QuotaPoolKey;
   label: string;
   window_label?: string;
@@ -289,7 +295,20 @@ export interface FreeQuotaPoolView {
   observed_at_ms: number;
 }
 
+export type GrokWeek = {
+  start:number; end:number; at:number; used:number; firstAt:number; firstUsed:number;
+  bot:number|null; chat:number|null; imagine:number|null;
+  total:number; input:number; cached:number; cacheWrite:number; output:number; events:number;
+  measured:number; missing:number; priced:number; usd:number|null; closed:boolean;
+};
+export type GrokReport = {
+  history:{events:number;total:number};
+  success:number|null; attempt:number|null; error:string|null; stale:boolean; weeks:GrokWeek[];
+};
+
 export interface DashboardResponse {
+  meter?: unknown;
+  grok?: GrokReport;
   updated_at_ms: number;
   platform: PlatformFilter;
   range: RangeKey;
@@ -513,15 +532,65 @@ export const DEFAULT_PRICING: Record<string, ModelPricing> = {
     cache_write_per_m: 0,
     output_per_m: 40.0,
   },
+  'gpt-6-2-astra': {
+    model_id: 'gpt-6-2-astra',
+    display_name: 'GPT-6.2 Astra',
+    provider: 'openai',
+    color: '#10b981',
+    input_per_m: 8.0,
+    cache_read_per_m: 0.4,
+    cache_write_per_m: 0,
+    output_per_m: 40.0,
+  },
   'gpt-6-2-sol': {
     model_id: 'gpt-6-2-sol',
     display_name: 'GPT-6.2 Sol',
     provider: 'openai',
-    color: '#10b981',
+    color: '#34d399',
     input_per_m: 2.5,
     cache_read_per_m: 0.25,
     cache_write_per_m: 0,
     output_per_m: 15.0,
+  },
+  'gpt-6-1-terra': {
+    model_id: 'gpt-6-1-terra',
+    display_name: 'GPT-6.1 Terra',
+    provider: 'openai',
+    color: '#2dd4bf',
+    input_per_m: 2.5,
+    cache_read_per_m: 0.25,
+    cache_write_per_m: 0,
+    output_per_m: 15.0,
+  },
+  'gpt-6-1-sol': {
+    model_id: 'gpt-6-1-sol',
+    display_name: 'GPT-6.1 Sol',
+    provider: 'openai',
+    color: '#14b8a6',
+    input_per_m: 2.0,
+    cache_read_per_m: 0.2,
+    cache_write_per_m: 0,
+    output_per_m: 12.0,
+  },
+  'gpt-6-astra': {
+    model_id: 'gpt-6-astra',
+    display_name: 'GPT-6 Astra',
+    provider: 'openai',
+    color: '#0d9488',
+    input_per_m: 6.0,
+    cache_read_per_m: 0.3,
+    cache_write_per_m: 0,
+    output_per_m: 30.0,
+  },
+  'gpt-6-luna': {
+    model_id: 'gpt-6-luna',
+    display_name: 'GPT-6 Luna',
+    provider: 'openai',
+    color: '#5eead4',
+    input_per_m: 1.0,
+    cache_read_per_m: 0.1,
+    cache_write_per_m: 0,
+    output_per_m: 5.0,
   },
   'gpt-5-codex': {
     model_id: 'gpt-5-codex',
@@ -823,6 +892,78 @@ export const DEFAULT_PRICING: Record<string, ModelPricing> = {
     cache_write_per_m: 0.125,
     output_per_m: 3.0,
   },
+  // Gemini 网页端独立模型（使用独立会员网页额度，与 Antigravity 完全隔离，费率置 0 避免污染 API/AGY USD 核算）
+  // 实证具体模型：Helium（Web）/ Neon（Web）/ Carbon（Web）；保留历史 High（Web）/ Light（Web）不混淆
+  'gemini-web-helium': {
+    model_id: 'gemini-web-helium',
+    display_name: 'Helium（Web）',
+    provider: 'gemini',
+    color: '#06b6d4',
+    input_per_m: 0,
+    cache_read_per_m: 0,
+    cache_write_per_m: 0,
+    output_per_m: 0,
+  },
+  'gemini-web-neon': {
+    model_id: 'gemini-web-neon',
+    display_name: 'Neon（Web）',
+    provider: 'gemini',
+    color: '#0284c7',
+    input_per_m: 0,
+    cache_read_per_m: 0,
+    cache_write_per_m: 0,
+    output_per_m: 0,
+  },
+  'gemini-web-carbon': {
+    model_id: 'gemini-web-carbon',
+    display_name: 'Carbon（Web）',
+    provider: 'gemini',
+    color: '#0369a1',
+    input_per_m: 0,
+    cache_read_per_m: 0,
+    cache_write_per_m: 0,
+    output_per_m: 0,
+  },
+  'gemini-web-high': {
+    model_id: 'gemini-web-high',
+    display_name: 'High（Web）',
+    provider: 'gemini',
+    color: '#0284c7',
+    input_per_m: 0,
+    cache_read_per_m: 0,
+    cache_write_per_m: 0,
+    output_per_m: 0,
+  },
+  'gemini-web-light': {
+    model_id: 'gemini-web-light',
+    display_name: 'Light（Web）',
+    provider: 'gemini',
+    color: '#38bdf8',
+    input_per_m: 0,
+    cache_read_per_m: 0,
+    cache_write_per_m: 0,
+    output_per_m: 0,
+  },
+  'gemini-web-code': {
+    model_id: 'gemini-web-code',
+    display_name: 'Code（Web）',
+    provider: 'gemini',
+    color: '#0369a1',
+    input_per_m: 0,
+    cache_read_per_m: 0,
+    cache_write_per_m: 0,
+    output_per_m: 0,
+  },
+  'gemini-web-other': {
+    model_id: 'gemini-web-other',
+    display_name: '未知（Web）',
+    provider: 'gemini',
+    color: '#7dd3fc',
+    input_per_m: 0,
+    cache_read_per_m: 0,
+    cache_write_per_m: 0,
+    output_per_m: 0,
+  },
 };
 
 export function normalizeModel(rawModel: string, rawDisplay?: string): {
@@ -832,7 +973,43 @@ export function normalizeModel(rawModel: string, rawDisplay?: string): {
 } {
   const s = `${rawModel || ''} ${rawDisplay || ''}`.toLowerCase();
 
+  // Gemini 网页端模型优先独立归组（带（Web）后缀，永不与 Antigravity 同名模型合并，保留历史 High/Light 不混淆）
+  if (s.includes('gemini-web-') || s.includes('（web）') || s.includes('(web)')) {
+    if (s.includes('gemini-web-helium') || s.includes('helium（web）') || s.includes('helium(web)')) {
+      return { model_id: 'gemini-web-helium', display_name: 'Helium（Web）', provider: 'gemini' };
+    }
+    if (s.includes('gemini-web-neon') || s.includes('neon（web）') || s.includes('neon(web)')) {
+      return { model_id: 'gemini-web-neon', display_name: 'Neon（Web）', provider: 'gemini' };
+    }
+    if (s.includes('gemini-web-carbon') || s.includes('carbon（web）') || s.includes('carbon(web)')) {
+      return { model_id: 'gemini-web-carbon', display_name: 'Carbon（Web）', provider: 'gemini' };
+    }
+    if (s.includes('gemini-web-high') || s.includes('high（web）') || s.includes('high(web)')) {
+      return { model_id: 'gemini-web-high', display_name: 'High（Web）', provider: 'gemini' };
+    }
+    if (s.includes('gemini-web-light') || s.includes('light（web）') || s.includes('light(web)')) {
+      return { model_id: 'gemini-web-light', display_name: 'Light（Web）', provider: 'gemini' };
+    }
+    if (s.includes('gemini-web-code') || s.includes('code（web）') || s.includes('code(web)')) {
+      return { model_id: 'gemini-web-code', display_name: 'Code（Web）', provider: 'gemini' };
+    }
+    if (s.includes('gemini-web-other') || s.includes('未知（web）')) {
+      return { model_id: 'gemini-web-other', display_name: '未知（Web）', provider: 'gemini' };
+    }
+    const baseId = (rawModel || 'gemini-web-other')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-');
+    const cleanDisp = (rawDisplay || rawModel || '未知（Web）').trim();
+    return {
+      model_id: baseId.startsWith('gemini-web-') ? baseId : `gemini-web-${baseId}`,
+      display_name: cleanDisp.includes('Web') ? cleanDisp : `${cleanDisp}（Web）`,
+      provider: 'gemini',
+    };
+  }
+
   // Gemini 4 系列按具体模型精确细分
+  if (s.includes('helium')) return { model_id: 'gemini-4-helium', display_name: 'Gemini 4 Helium', provider: 'gemini' };
   if (s.includes('neon')) return { model_id: 'gemini-4-neon', display_name: 'Gemini 4 Neon', provider: 'gemini' };
   if (s.includes('argon')) return { model_id: 'gemini-4-argon', display_name: 'Gemini 4 Argon', provider: 'gemini' };
   if (s.includes('carbon')) return { model_id: 'gemini-4-carbon', display_name: 'Gemini 4 Carbon', provider: 'gemini' };
@@ -869,8 +1046,23 @@ export function normalizeModel(rawModel: string, rawDisplay?: string): {
   if (/\bgpt[- ]6[.-]3[- ]astra\b/.test(s)) {
     return { model_id: 'gpt-6-3-astra', display_name: 'GPT-6.3 Astra', provider: 'openai' };
   }
+  if (s.includes('gpt-6.2-astra') || s.includes('gpt-6-2-astra')) {
+    return { model_id: 'gpt-6-2-astra', display_name: 'GPT-6.2 Astra', provider: 'openai' };
+  }
   if (s.includes('gpt-6.2-sol') || s.includes('gpt-6-2-sol')) {
     return { model_id: 'gpt-6-2-sol', display_name: 'GPT-6.2 Sol', provider: 'openai' };
+  }
+  if (s.includes('gpt-6.1-terra') || s.includes('gpt-6-1-terra')) {
+    return { model_id: 'gpt-6-1-terra', display_name: 'GPT-6.1 Terra', provider: 'openai' };
+  }
+  if (s.includes('gpt-6.1-sol') || s.includes('gpt-6-1-sol')) {
+    return { model_id: 'gpt-6-1-sol', display_name: 'GPT-6.1 Sol', provider: 'openai' };
+  }
+  if (s.includes('gpt-6-astra') || s.includes('gpt-6.0-astra')) {
+    return { model_id: 'gpt-6-astra', display_name: 'GPT-6 Astra', provider: 'openai' };
+  }
+  if (s.includes('gpt-6-luna') || s.includes('gpt-6.0-luna')) {
+    return { model_id: 'gpt-6-luna', display_name: 'GPT-6 Luna', provider: 'openai' };
   }
   if (s.includes('codex')) {
     const clean = (rawDisplay || rawModel || 'GPT-5 Codex').trim();

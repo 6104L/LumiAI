@@ -13,7 +13,6 @@ function getWindStateDbPaths(): string[] {
   const home = os.homedir();
   const candidates = [
     process.env.AGY_WIND_STATE_DIR && path.join(process.env.AGY_WIND_STATE_DIR, 'statev2.sqlite'),
-    'D:\\WindData\\userdata\\statev2.sqlite',
     path.join(home, '.t3', 'userdata', 'statev2.sqlite'),
   ].filter((v): v is string => Boolean(v && v.trim()));
 
